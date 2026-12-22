@@ -1,13 +1,13 @@
 # Ontrac milestones
 
-**M0 accepted. M1 is in progress.**
+**M1 is ready for review.** [Run it locally](../README.md).
 
 [Specification](spec.md) · [Six decisions](decisions.md) · [Original build plan](https://chatgpt.com/space/page_2a4c8c571c54819183e45ed3a663ec50) · [Original specification](https://chatgpt.com/space/page_b864cea1d8248191b44ebb82e1fa0ec9)
 
 | Milestone | What you review | Status |
 |---|---|---|
 | M0 | Project docs and six approved decisions | **Accepted** |
-| M1 | Questionnaire and results preview | Building |
+| M1 | Questionnaire and results preview | **Ready for review** |
 | M2 | Allocation and comparison math | Pending |
 | M3 | Live SnapTrade accounts and holdings | Pending |
 | M4 | Sector coverage and corrections | Pending |
@@ -23,13 +23,14 @@ Review milestones in order. Mark **Accepted** after explicit approval. Record bl
 - [x] User reviewed and accepted M0. [Examples](spec.md#six-examples)
 
 <details>
-<summary>Later milestones and review checks</summary>
+<summary>Milestone checks</summary>
 
 ### M1. Questionnaire
 
-- [ ] Use Node 24. Lock dependencies and run type, build and browser checks.
-- [ ] Try all three goals. Check Back, drafts, required fields, blank versus zero, conditional answers, risk confirmation, dates and review edits.
-- [ ] Check the holdings-only option, labeled preview, mobile layout, keyboard, focus and contrast. Approve the visual direction.
+- [x] Locked dependencies. Type check and production build passed on Node 24. Webpack builds in the local environment.
+- [x] Four Chrome tests passed across the three goals, covering validation, Back, edits, refresh, branch changes, risk confirmation and holdings-only preview.
+- [x] Checked desktop and mobile previews visually, keyboard focus in the flow, and automated accessibility on the mobile preview.
+- [ ] User reviews the questionnaire, labeled preview and visual direction. M2 waits for acceptance.
 
 ### M2. Allocation math
 

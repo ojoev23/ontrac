@@ -63,7 +63,7 @@ const answerSchema = z.object({
   goal_name: blankable,
   monthly_contribution_usd: blankable,
   target_usd: blankable,
-  withdrawal_started: z.enum(withdrawalChoices.map(({ value }) => value)).nullable(),
+  withdrawal_started: z.boolean().nullable(),
   withdrawal_date: blankable,
   separate_expense: yesNoSchema,
   target_date: blankable,
@@ -178,8 +178,8 @@ export function validateStep(step: QuestionStep, answers: Answers, today: string
   }
 
   if (step === "timing" && answers.goal_type === "retirement") {
-    if (!answers.withdrawal_started) errors.withdrawal_started = "Choose when withdrawals start.";
-    if (answers.withdrawal_started === "date") {
+    if (answers.withdrawal_started === null) errors.withdrawal_started = "Choose when withdrawals start.";
+    if (answers.withdrawal_started === false) {
       const date = answers.withdrawal_date;
       if (!date) errors.withdrawal_date = "Enter a withdrawal date.";
       else if (!isCalendarDate(date) || date < today) errors.withdrawal_date = "Choose today or a future date.";
@@ -227,7 +227,7 @@ export function validateStep(step: QuestionStep, answers: Answers, today: string
 
 export function effectiveTiming(answers: Answers) {
   if (answers.goal_type === "retirement") {
-    return answers.withdrawal_started === "started" ? "Already started" : answers.withdrawal_date;
+    return answers.withdrawal_started ? "Already started" : answers.withdrawal_date;
   }
   return answers.early_use === "yes" ? answers.early_date : answers.target_date;
 }
