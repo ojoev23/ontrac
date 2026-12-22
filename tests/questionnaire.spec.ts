@@ -85,12 +85,16 @@ test("retirement validates the high-risk response and offers a holdings-only vie
   await next(page);
   await choose(page, /How much risk/, /Accept large swings/);
   const scenario = /If \$10,000 fell to \$8,000/;
-  await choose(page, scenario, "Unsure");
+  await choose(page, scenario, "No");
   await baselineRisk(page);
   await next(page);
   await expect(page.getByText("Confirm large swings or choose a different risk preference.")).toBeVisible();
-  await page.getByRole("checkbox", { name: /I understand the example/ }).check();
+  await choose(page, scenario, "Unsure");
   await next(page);
+  await expect(page.getByRole("button", { name: "Preview holdings" })).toBeVisible();
+  await page.getByRole("button", { name: "Edit risk" }).click();
+  await page.getByRole("checkbox", { name: /I understand the example/ }).check();
+  await page.getByRole("button", { name: "Save changes" }).click();
   await expect(page.getByRole("heading", { name: "Use a separate goal" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Preview results" })).toHaveCount(0);
 
@@ -146,6 +150,29 @@ test("custom savings requires a positive target and confirms before clearing bra
   await expect(page.getByText("Enter a date for your goal.")).toBeVisible();
   await page.getByRole("button", { name: "Complete answers" }).click();
   await expect(page.getByLabel("When do you plan to buy?")).toHaveValue("");
+});
+
+test("Unsure answers can reach Review and the holdings-only preview", async ({ page }) => {
+  await page.goto("/");
+  await choose(page, /What are you investing for/, /^House down payment/);
+  await next(page);
+  await page.getByLabel("When do you plan to buy?").fill(target);
+  await choose(page, /Will you need any of this money sooner/, "Unsure");
+  await expect(page.getByLabel("When will you first need it?")).toHaveCount(0);
+  await next(page);
+  await choose(page, /How much risk/, "Unsure");
+  await choose(page, /If your investments fell substantially/, "Unsure");
+  await choose(page, /How much emergency money/, "Unsure");
+  await choose(page, /Could a drop in income/, "Unsure");
+  await next(page);
+  await expect(page.getByRole("heading", { name: "You can keep going" })).toBeVisible();
+  await page.getByRole("button", { name: "Preview holdings" }).click();
+  await expect(page.getByRole("table", { name: "Sample asset mix" })).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: "Reference" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Back to review" }).click();
+  await page.getByRole("button", { name: "Edit risk" }).click();
+  await expect(page.getByRole("group", { name: /How much risk/ })
+    .getByRole("radio", { name: "Unsure" })).toBeChecked();
 });
 
 test("mobile layout and keyboard flow pass an automated accessibility check", async ({ page }) => {

@@ -144,7 +144,7 @@ export function ReviewAnswers({ answers, errors, edit }: {
       ["Monthly contribution", amountLabel(answers.monthly_contribution_usd)],
     ],
     timing: [[answers.goal_type === "retirement" ? "First regular withdrawal" : "Earliest planned use",
-      timing === "Already started" ? timing : dateLabel(timing)]],
+      answers.goal_type !== "retirement" && answers.early_use === "unsure" ? "Unsure" : dateLabel(timing)]],
     risk: [
       ["Risk preference", choiceLabel(willingness, answers.willingness)],
       ["Effect of a large loss", choiceLabel(lossCapacity, answers.loss_capacity)],
@@ -167,6 +167,12 @@ export function ReviewAnswers({ answers, errors, edit }: {
 
   return (
     <>
+      {valid && paused === "unsure" && (
+        <aside className="review-note" aria-labelledby="pause-title">
+          <h2 id="pause-title">You can keep going</h2>
+          <p>You marked some answers as Unsure. Preview holdings now, or update those answers to see a reference comparison.</p>
+        </aside>
+      )}
       {(Object.keys(rows) as QuestionStep[]).map((group) => (
         <section key={group} className="review-group" aria-labelledby={group + "-review"}>
           <div className="review-title">

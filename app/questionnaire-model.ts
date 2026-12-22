@@ -184,8 +184,8 @@ export function validateStep(step: QuestionStep, answers: Answers, today: string
       if (!date) errors.withdrawal_date = "Enter a withdrawal date.";
       else if (!isCalendarDate(date) || date < today) errors.withdrawal_date = "Choose today or a future date.";
     }
-    if (!answers.separate_expense || answers.separate_expense === "unsure") {
-      errors.separate_expense = "Choose Yes or No to confirm whether you have a separate expense.";
+    if (!answers.separate_expense) {
+      errors.separate_expense = "Choose whether you have a separate expense.";
     }
   }
 
@@ -193,8 +193,8 @@ export function validateStep(step: QuestionStep, answers: Answers, today: string
     const target = answers.target_date;
     if (!target) errors.target_date = "Enter a date for your goal.";
     else if (!isCalendarDate(target) || target <= today) errors.target_date = "Choose a date after today.";
-    if (!answers.early_use || answers.early_use === "unsure") {
-      errors.early_use = "Choose Yes or No to confirm if you need the money sooner.";
+    if (!answers.early_use) {
+      errors.early_use = "Choose whether you need the money sooner.";
     }
     if (answers.early_use === "yes") {
       const date = answers.early_date;
@@ -207,18 +207,18 @@ export function validateStep(step: QuestionStep, answers: Answers, today: string
   }
 
   if (step === "risk") {
-    if (!answers.willingness || answers.willingness === "unsure") errors.willingness = "Choose a risk preference.";
+    if (!answers.willingness) errors.willingness = "Choose a risk preference.";
     if (answers.willingness === "large") {
       if (!answers.loss_response) errors.loss_response = "Answer the example about a drop in value.";
-      else if (answers.loss_response !== "yes" && !answers.risk_confirmed) {
+      else if (answers.loss_response === "no" && !answers.risk_confirmed) {
         errors.risk_confirmed = "Confirm large swings or choose a different risk preference.";
       }
     }
-    if (!answers.loss_capacity || answers.loss_capacity === "unsure") {
+    if (!answers.loss_capacity) {
       errors.loss_capacity = "Choose how a large loss would affect your plans.";
     }
-    if (!answers.reserve || answers.reserve === "unsure") errors.reserve = "Choose how much emergency money you have.";
-    if (!answers.forced_sale_risk || answers.forced_sale_risk === "unsure") {
+    if (!answers.reserve) errors.reserve = "Choose how much emergency money you have.";
+    if (!answers.forced_sale_risk) {
       errors.forced_sale_risk = "Choose how a change in income or payments could affect you.";
     }
   }
@@ -229,10 +229,21 @@ export function effectiveTiming(answers: Answers) {
   if (answers.goal_type === "retirement") {
     return answers.withdrawal_started ? "Already started" : answers.withdrawal_date;
   }
-  return answers.early_use === "yes" ? answers.early_date : answers.target_date;
+  if (answers.early_use === "yes") return answers.early_date;
+  return answers.early_use === "no" ? answers.target_date : null;
 }
 
 export function reviewPause(answers: Answers) {
+  const uncertainTiming = answers.goal_type === "retirement"
+    ? answers.separate_expense === "unsure"
+    : answers.early_use === "unsure";
+  const uncertainRisk = answers.willingness === "unsure"
+    || answers.loss_capacity === "unsure"
+    || answers.reserve === "unsure"
+    || answers.forced_sale_risk === "unsure"
+    || (answers.willingness === "large" && answers.loss_response === "unsure" && !answers.risk_confirmed);
+
+  if (uncertainTiming || uncertainRisk) return "unsure";
   if (answers.loss_capacity === "essentials" || answers.forced_sale_risk === "yes") return "essentials";
   if (answers.goal_type === "retirement" && answers.separate_expense === "yes") return "separate";
   return null;

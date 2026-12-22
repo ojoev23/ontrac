@@ -56,6 +56,7 @@ Check these in order. For a pause, return a null `model_id`, a reason and an edi
 | `selected` | Answers are eligible. Pick a mix. |
 
 A holdings-only view can show available current percentages. Targets and gaps are blank.
+Choosing Unsure lets users continue to Review and preview holdings. Confirm uncertain answers before showing a reference comparison.
 
 ## Six examples
 

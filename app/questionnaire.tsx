@@ -128,6 +128,7 @@ export function Questionnaire() {
   };
   const incomplete = reviewErrors ? Object.values(reviewErrors).some((group) => Object.keys(group).length > 0) : true;
   const pause = answers ? reviewPause(answers) : null;
+  const holdingsOnly = pause === "essentials" || pause === "unsure";
   // Recheck before showing a restored preview, including dates that may now be past.
   const canShowPreview = step === "preview" && !incomplete && pause !== "separate";
   const errors = attempted && reviewErrors && step !== "review" && step !== "preview" ? reviewErrors[step] : {};
@@ -135,7 +136,7 @@ export function Questionnaire() {
   const buttonLabel = draft?.editing
     ? "Save changes"
     : step === "review"
-      ? incomplete ? "Complete answers" : pause === "essentials" ? "Preview holdings" : "Preview results"
+      ? incomplete ? "Complete answers" : holdingsOnly ? "Preview holdings" : "Preview results"
       : "Continue";
 
   return (
@@ -172,7 +173,7 @@ export function Questionnaire() {
                 {step === "review" && reviewErrors && (
                   <ReviewAnswers answers={answers} errors={reviewErrors} edit={(group) => goTo(group, true)} />
                 )}
-                {canShowPreview && <ResultsPreview holdingsOnly={pause === "essentials"} />}
+                {canShowPreview && <ResultsPreview holdingsOnly={holdingsOnly} />}
                 {step === "preview" && !canShowPreview && <p>Review your answers before opening the preview again.</p>}
               </div>
               <div className="panel-footer">
