@@ -43,6 +43,7 @@ export function compareAssets(
   holdings: readonly ValuedHolding[],
   weights: SelectedAllocation["weights"] | null,
   reportedTotalUsd: string | null = null,
+  perAccountMismatch?: boolean,
 ): AssetComparison {
   const values = { stocks: new Money(0), bonds: new Money(0), cash: new Money(0), other: new Money(0), unknown: new Money(0) };
   const seen = new Set<string>();
@@ -64,8 +65,8 @@ export function compareAssets(
 
   const total = Money.sum(...Object.values(values));
   const reported = parseUsd(reportedTotalUsd);
-  const needsReconciliation = reported !== null
-    && total.minus(reported).abs().gt(Money.max(1, reported.times("0.001")));
+  const needsReconciliation = perAccountMismatch ?? (reported !== null
+    && total.minus(reported).abs().gt(Money.max(1, reported.times("0.001"))));
   const warnings: Warning[] = [];
   if (unsupported) warnings.push("unsupported");
   if (unvalued) warnings.push("unvalued");

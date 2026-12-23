@@ -77,7 +77,7 @@ const answerSchema = z.object({
   forced_sale_risk: z.enum(forcedSale.map(({ value }) => value)).nullable(),
 });
 
-const draftSchema = z.object({
+export const draftSchema = z.object({
   version: z.literal("questionnaire-v1.0"),
   answers: answerSchema,
   step: z.enum(["goal", "timing", "risk", "review", "preview"]),
@@ -142,6 +142,10 @@ export function saveDraft(draft: Draft) {
   } catch {
     return false;
   }
+}
+
+export function clearLocalDraft() {
+  try { sessionStorage.removeItem(storageKey); } catch { /* Storage may be unavailable. */ }
 }
 
 export function localDate(date = new Date()) {

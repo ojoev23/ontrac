@@ -3,11 +3,14 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { selectAllocation } from "./allocation";
 import { GoalQuestions, ReviewAnswers, RiskQuestions, TimingQuestions } from "./questionnaire-steps";
+import { LivePortfolio } from "./live-portfolio";
 import {
-  emptyBranch, goals, localDate, questionSteps, restoreDraft, saveDraft, validateStep,
+  clearLocalDraft, emptyBranch, goals, localDate, questionSteps, restoreDraft, saveDraft, validateStep,
   type Answers, type Draft, type Errors, type Goal, type Step,
 } from "./questionnaire-model";
 import { ResultsPreview } from "./results-preview";
+import { snaptradeRequest } from "./snaptrade-client";
+import type { SessionView, StoredDraft } from "./snaptrade-contract";
 
 const steps = ["goal", "timing", "risk", "review"] as const;
 
@@ -40,6 +43,11 @@ function Progress({ step }: { step: Step }) {
 
 export function Questionnaire() {
   const [draft, setDraft] = useState<Draft | null>(null);
+  const [session, setSession] = useState<SessionView | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [setupError, setSetupError] = useState<string | null>(null);
+  const [callbackNotice, setCallbackNotice] = useState<"denied" | "error" | null>(null);
   const [stored, setStored] = useState(true);
   const [attempted, setAttempted] = useState(false);
   const [pendingGoal, setPendingGoal] = useState<Goal | null>(null);
@@ -48,11 +56,35 @@ export function Questionnaire() {
   const focusHeading = useRef(false);
   const step = draft?.step ?? "goal";
 
-  useEffect(() => { setDraft(restoreDraft()); }, []);
+  useEffect(() => {
+    const request = new AbortController();
+    const url = new URL(window.location.href);
+    const notice = url.searchParams.get("snaptrade");
+    if (notice === "denied" || notice === "error") setCallbackNotice(notice);
+    if (notice) {
+      url.searchParams.delete("snaptrade");
+      window.history.replaceState(null, "", url);
+    }
+    snaptradeRequest<SessionView>(undefined, request.signal).then((current) => {
+      if (request.signal.aborted) return;
+      setSession(current);
+      if (current.draft) {
+        clearLocalDraft();
+        setDraft(current.draft.draft);
+      } else {
+        setDraft(restoreDraft());
+      }
+    }).catch((error) => {
+      if (request.signal.aborted) return;
+      setSetupError(error instanceof Error ? error.message : "Could not load the connection.");
+      setDraft(restoreDraft());
+    });
+    return () => request.abort();
+  }, []);
 
   useEffect(() => {
-    if (draft) setStored(saveDraft(draft));
-  }, [draft]);
+    if (draft && !session?.draft) setStored(saveDraft(draft));
+  }, [draft, session?.draft]);
 
   useEffect(() => {
     if (focusHeading.current) {
@@ -62,10 +94,27 @@ export function Questionnaire() {
     }
   }, [step]);
 
-  function goTo(next: Step, editing = false) {
+  async function goTo(next: Step, editing = false) {
+    if (!draft || saving) return;
+    const updated = { ...draft, step: next, editing };
+    setSaveError(null);
+    if (session?.draft) {
+      setSaving(true);
+      try {
+        const saved = await snaptradeRequest<{ draft: StoredDraft }>({
+          action: "save", draftId: session.draft.id, revision: session.draft.revision, draft: updated,
+        });
+        setSession({ ...session, draft: saved.draft });
+      } catch (error) {
+        setSaveError(error instanceof Error ? error.message : "Could not save your answers. Try again.");
+        return;
+      } finally {
+        setSaving(false);
+      }
+    }
     focusHeading.current = true;
     setAttempted(false);
-    setDraft((current) => current && { ...current, step: next, editing });
+    setDraft(updated);
   }
 
   function update(patch: Partial<Answers>) {
@@ -138,7 +187,8 @@ export function Questionnaire() {
   const buttonLabel = draft?.editing
     ? "Save changes"
     : step === "review"
-      ? incomplete ? "Complete answers" : holdingsOnly ? "Preview holdings" : "Preview results"
+      ? incomplete ? "Complete answers"
+        : session?.status !== "sample" ? "Continue to accounts" : holdingsOnly ? "Preview holdings" : "Preview results"
       : "Continue";
 
   return (
@@ -158,34 +208,41 @@ export function Questionnaire() {
           <Progress step={step} />
           <p className="draft-status">
             <span aria-hidden="true" className="status-dot" />
-            {stored ? "Answers stay in this tab" : "Draft storage is unavailable"}
+            {session?.draft ? "Answers saved to your account" : stored ? "Answers stay in this tab" : "Draft storage is unavailable"}
           </p>
         </aside>
         <div className="main-column">
           <div className="page-heading">
-            <h1 tabIndex={-1} ref={heading}>{title}</h1>
-            <p>{description}</p>
+            <h1 tabIndex={-1} ref={heading}>{step === "preview" && session?.status !== "sample" ? "Portfolio check" : title}</h1>
+            <p>{step === "preview" && session?.status !== "sample" ? "Use your selected SnapTrade accounts." : description}</p>
           </div>
           {answers && draft ? (
             <form className="panel" onSubmit={continueForm} noValidate>
-              <div className="panel-content">
+              <fieldset className="panel-content" disabled={saving}>
                 {step === "goal" && <GoalQuestions {...{ answers, errors, update, chooseGoal }} />}
                 {step === "timing" && <TimingQuestions {...{ answers, errors, update }} />}
                 {step === "risk" && <RiskQuestions {...{ answers, errors, update }} />}
                 {step === "review" && reviewErrors && allocation && (
                   <ReviewAnswers answers={answers} errors={reviewErrors} allocation={allocation} edit={(group) => goTo(group, true)} />
                 )}
-                {canShowPreview && allocation && <ResultsPreview allocation={allocation} edit={(group) => goTo(group, true)} />}
+                {canShowPreview && allocation && session?.status === "sample"
+                  && <ResultsPreview allocation={allocation} edit={(group) => void goTo(group, true)} />}
+                {canShowPreview && allocation && session && session.status !== "sample" && (
+                  <LivePortfolio session={session} draft={draft} allocation={allocation}
+                    edit={(group) => void goTo(group, true)} updateSession={setSession} callbackNotice={callbackNotice} />
+                )}
+                {step === "preview" && setupError && <p className="field-error" role="alert">{setupError} Reload the page to retry.</p>}
                 {step === "preview" && !canShowPreview && <p>Review your answers before opening the preview again.</p>}
-              </div>
+                {saveError && <p className="field-error" role="alert">{saveError}</p>}
+              </fieldset>
               <div className="panel-footer">
                 {(step !== "goal" || draft.editing) && (
-                  <button type="button" className="back-button" onClick={back}>
+                  <button type="button" className="back-button" onClick={back} disabled={saving}>
                     <span aria-hidden="true">←</span> {step === "preview" || draft.editing ? "Back to review" : "Back"}
                   </button>
                 )}
                 {step !== "preview" && !(step === "review" && !incomplete && allocation?.status === "needs_separate_goal") && (
-                  <button type="submit" className="primary-button">{buttonLabel} <span aria-hidden="true">→</span></button>
+                  <button type="submit" className="primary-button" disabled={saving}>{saving ? "Saving…" : buttonLabel} <span aria-hidden="true">→</span></button>
                 )}
               </div>
             </form>

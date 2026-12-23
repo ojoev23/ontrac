@@ -3,6 +3,7 @@ import type { AllocationResult, SelectedAllocation } from "./allocation";
 import { compareAssets, type Asset, type AssetComparison } from "./asset-comparison";
 import { amountLabel, dateLabel, type QuestionStep } from "./questionnaire-model";
 import { testHoldings } from "./test-holdings";
+import type { AccountTotals, PortfolioView } from "./snaptrade-contract";
 
 const assetLabels: Record<Asset, string> = {
   stocks: "Stocks",
@@ -41,15 +42,15 @@ const unavailable: Record<Exclude<AssetComparison["status"], "ready" | "partial"
   empty: "There’s no portfolio value to compare.",
 };
 
-function AssetMix({ comparison, hasReference }: { comparison: AssetComparison; hasReference: boolean }) {
+function AssetMix({ comparison, hasReference, sample }: { comparison: AssetComparison; hasReference: boolean; sample: boolean }) {
   const message = comparison.status === "ready" || comparison.status === "partial"
     ? null
     : unavailable[comparison.status];
   return (
     <section aria-labelledby="preview-assets">
       <div className="preview-heading">
-        <div><h2 id="preview-assets">Asset mix</h2><p>Share of the sample portfolio</p></div>
-        <p className="preview-total">{displayUsd(comparison.totalUsd)} <span>Sample total</span></p>
+        <div><h2 id="preview-assets">Asset mix</h2><p>{sample ? "Share of the sample portfolio" : "Share of the selected accounts"}</p></div>
+        <p className="preview-total">{displayUsd(comparison.totalUsd)} <span>{sample ? "Sample total" : "Known USD total"}</span></p>
       </div>
       {message ? (
         <div className="review-note">
@@ -63,7 +64,7 @@ function AssetMix({ comparison, hasReference }: { comparison: AssetComparison; h
             <p className="field-hint">{displayedNumber(comparison.coveragePercent ?? "0").toFixed()}% classified. Unknown holdings can affect differences.</p>
           )}
           <table className="comparison">
-            <caption className="sr-only">Sample asset mix</caption>
+            <caption className="sr-only">{sample ? "Sample asset mix" : "Selected account asset mix"}</caption>
             <thead>
               <tr>
                 <th scope="col">Category</th>
@@ -122,19 +123,49 @@ function ReferenceExplanation({ allocation }: { allocation: SelectedAllocation }
   );
 }
 
-export function ResultsPreview({ allocation, edit }: {
+function AccountEvidence({ account }: { account: AccountTotals }) {
+  const date = (value: string | null) => value ? new Date(value).toLocaleString() : "Update time unavailable";
+  return (
+    <details className="account-evidence">
+      <summary>{account.name} · {displayUsd(account.calculatedUsd)} known USD</summary>
+      <p>Holdings {displayUsd(account.holdingsUsd)} · Cash {displayUsd(account.cashUsd)}{account.cashComplete ? "" : " known"}</p>
+      <p>SnapTrade reported total {account.reportedUsd === null ? "unavailable" : displayUsd(account.reportedUsd)}</p>
+      {account.outOfBalance && <p className="field-error">Totals differ beyond tolerance. Refresh or review this account.</p>}
+      <p>Positions as of {date(account.positionsAsOf)} · Balances as of {date(account.balancesAsOf)}</p>
+      <ul>
+        {account.positions.map((position, index) => (
+          <li key={index}>
+            <strong>{position.label}</strong>{" · "}
+            {position.usdValue === null ? position.method === "counted_in_cash" ? "Included in cash" : position.reason
+              : displayUsd(position.usdValue) + (position.method === "shares_times_price" ? " (shares × USD price)" : "")}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+export function ResultsPreview({ allocation, edit, portfolio }: {
   allocation: AllocationResult;
   edit: (step: QuestionStep) => void;
+  portfolio?: PortfolioView;
 }) {
   const hasReference = allocation.status === "selected";
-  const comparison = compareAssets(testHoldings, hasReference ? allocation.weights : null);
+  const comparison = portfolio?.comparison ?? compareAssets(testHoldings, hasReference ? allocation.weights : null);
   return (
     <div className="preview">
       <aside className="sample-notice">
-        <span>Test data</span>
-        <p>{hasReference ? "Current weights use sample holdings. The reference uses your answers." : "Current weights use sample holdings."}</p>
+        <span>{portfolio ? "SnapTrade" : "Test data"}</span>
+        <p>{portfolio ? "Fetched " + new Date(portfolio.fetchedAt).toLocaleString() + ". Brokerage data may be cached."
+          : hasReference ? "Current weights use sample holdings. The reference uses your answers." : "Current weights use sample holdings."}</p>
       </aside>
-      <AssetMix comparison={comparison} hasReference={hasReference} />
+      <AssetMix comparison={comparison} hasReference={hasReference} sample={!portfolio} />
+      {portfolio && (
+        <section className="preview-detail" aria-labelledby="selected-account-totals">
+          <h2 id="selected-account-totals">Account totals and holdings</h2>
+          {portfolio.accounts.map((account) => <AccountEvidence key={account.id} account={account} />)}
+        </section>
+      )}
       {hasReference ? comparison.rows.length > 0 && <ReferenceExplanation allocation={allocation} /> : (
         <aside className="review-note" aria-labelledby="withheld-reference">
           <h2 id="withheld-reference">Reference unavailable</h2>

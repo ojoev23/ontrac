@@ -1,6 +1,6 @@
 # Ontrac milestones
 
-**M2 is ready for review.** [Run it locally](../README.md).
+**M3 is blocked on live verification.** [Set up SnapTrade and Supabase](snaptrade-setup.md).
 
 [Specification](spec.md) · [Six decisions](decisions.md) · [Original build plan](https://chatgpt.com/space/page_2a4c8c571c54819183e45ed3a663ec50) · [Original specification](https://chatgpt.com/space/page_b864cea1d8248191b44ebb82e1fa0ec9)
 
@@ -8,8 +8,8 @@
 |---|---|---|
 | M0 | Project docs and six approved decisions | **Accepted** |
 | M1 | Questionnaire and results preview | **Accepted** |
-| M2 | Allocation and comparison math | **Ready for review** |
-| M3 | Live SnapTrade accounts and holdings | Pending |
+| M2 | Allocation and comparison math | **Accepted** |
+| M3 | Live SnapTrade accounts and holdings | **Blocked · Test OAuth and Supabase setup** |
 | M4 | Sector coverage and corrections | Pending |
 | M5 | Saved analyses | Pending |
 | M6 | Deployed app and reviewer access | Pending |
@@ -37,13 +37,15 @@ Review milestones in order. Mark **Accepted** after explicit approval. Record bl
 - [x] **49 unit tests passed.** Covered all six profiles, exact cutoffs and the next day, leap-day clamping, tied limits, paused results, incomplete and zero-value portfolios, and sorting before rounding.
 - [x] **6 Chrome tests passed.** The test holdings show 60/30/10. A house date seven years out gives 50/40/10 and gaps of +10, −10 and 0 points. Moving it to two years gives 0/0/100. Editing only the contribution keeps the same mix.
 - [x] Type check, production build and the mobile preview accessibility scan passed.
-- [ ] User reviews M2 before M3 starts.
+- [x] User reviewed and accepted M2.
 
 ### M3. Live SnapTrade
 
-- [ ] Check Test OAuth, SDK, Supabase and test account capacity. Compare a real stock, fund and cash sample with the brokerage. Verify timestamps, currencies, instrument types, deduplication, missing USD values and reconciliation.
-- [ ] Try account selection, cancellation, refresh, retry, stale and revoked connections, and disconnect. Answers should survive.
-- [ ] Check callback, state, PKCE, nonce, verified identity, token encryption and rotation. Verify isolation with two users and keep credentials and private holdings out of evidence.
+- [x] **64 tests passed**, including a disposable PostgreSQL 16 database with the migration applied and the restricted runtime role. Provider fixtures verified state, canceled and reused callbacks, draft transfer, two-user ownership, token rotation and revocation, and selected totals changing from $300 to $80. Unit tests verified PKCE, nonce, identity claims, missing USD valuations, cash handling, reconciliation and empty accounts.
+- [x] **7 Chrome tests**, type check and production build passed. The new browser check used account fixtures to verify selection, retry, disconnect and retained answers.
+- [ ] Apply the migration to Supabase. Confirm the runtime role and verify real consent, identity claims, callback, refresh and revocation with a Test OAuth app on localhost.
+- [ ] Compare holdings, cash and per-account USD totals against a connected test brokerage. Confirm dates, disabled/cached data, cash-equivalent reporting and any fund values the API can verify. Repeat account isolation with two real Personal users.
+- [ ] Mark M3 ready only after the live checks pass. Credentials and connected test access were unavailable during implementation.
 
 ### M4. Sector coverage
 

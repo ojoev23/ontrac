@@ -1,0 +1,224 @@
+import { randomUUID } from "node:crypto";
+import { NextRequest } from "next/server";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { GET, POST } from "../api/snaptrade/route";
+import { GET as callback } from "../oauth/snaptrade/callback/route";
+import { restoreDraft } from "../questionnaire-model";
+import { configuration, database } from "./config";
+import { findSession, getAccess, sessionCookie, cookieDigest } from "./snaptrade-store";
+
+vi.mock("server-only", () => ({}));
+
+const provider = vi.hoisted(() => ({
+  exchange: vi.fn(),
+  refresh: vi.fn(),
+  revoke: vi.fn(),
+  read: vi.fn(),
+}));
+
+vi.mock("./snaptrade", async (importOriginal) => {
+  const real = await importOriginal<typeof import("./snaptrade")>();
+  return {
+    ...real,
+    oauth: () => ({ exchangeCode: provider.exchange, refreshToken: provider.refresh, revokeToken: provider.revoke }),
+    readClient: provider.read,
+    verifiedIdentity: async (raw: { fixtureSubject: string }) => ({
+      issuer: real.issuer, subject: raw.fixtureSubject,
+    }),
+  };
+});
+
+const databaseUrl = process.env.ONTRAC_TEST_DATABASE_URL;
+const origin = "http://localhost:3000";
+const unique = randomUUID();
+const draft = structuredClone(restoreDraft());
+draft.step = "preview";
+Object.assign(draft.answers, {
+  goal_type: "house", goal_name: "Preserved goal", target_date: "2033-12-19", early_use: "no",
+  willingness: "moderate", reserve: "enough", loss_capacity: "manageable", forced_sale_risk: "no",
+});
+
+function request(action?: Record<string, unknown>, cookie?: string, requestOrigin = origin) {
+  const headers = new Headers();
+  if (cookie) headers.set("cookie", cookie);
+  if (action) {
+    headers.set("origin", requestOrigin);
+    headers.set("content-type", "application/json");
+  }
+  return new NextRequest(origin + "/api/snaptrade", action
+    ? { method: "POST", headers, body: JSON.stringify(action) }
+    : { headers });
+}
+
+function returnedCookie(response: Response) {
+  return response.headers.get("set-cookie")!.split(";")[0];
+}
+
+async function start() {
+  const response = await POST(request({ action: "connect", draft }));
+  expect(response.status).toBe(200);
+  const cookie = response.headers.get("set-cookie")!;
+  for (const attribute of ["Path=/", "HttpOnly", "Secure", "SameSite=lax"]) {
+    expect(cookie.split(";").map((part) => part.trim())).toContain(attribute);
+  }
+  const { url } = await response.json();
+  return { state: new URL(url).searchParams.get("state")!, cookie: returnedCookie(response) };
+}
+
+function finish(cookie: string, params: Record<string, string>) {
+  return callback(new NextRequest(origin + "/oauth/snaptrade/callback?" + new URLSearchParams(params), {
+    headers: { cookie },
+  }));
+}
+
+async function authorize(label: string) {
+  const attempt = await start();
+  const response = await finish(attempt.cookie, { state: attempt.state, code: label });
+  expect(response.headers.get("location")).toBe("/?snaptrade=connected");
+  const cookie = returnedCookie(response);
+  expect(cookie).not.toBe(attempt.cookie);
+  const stored = await GET(request(undefined, cookie));
+  return { cookie, view: await stored.json() };
+}
+
+function grant(label: string) {
+  return {
+    accessToken: "access-" + label, refreshToken: "refresh-" + label, expiresIn: 3600,
+    tokenType: "Bearer", scope: "openid read", raw: { fixtureSubject: unique + ":" + label },
+  };
+}
+
+function providerAccount(id: string) {
+  return { id, kind: "investment", connection_id: "connection", display_name: id, net_value: { currency: "USD" } };
+}
+
+describe.skipIf(!databaseUrl)("SnapTrade handlers with private PostgreSQL and provider fixtures", () => {
+  beforeAll(() => {
+    const dbUrl = new URL(databaseUrl!);
+    // The test only writes to an explicitly named, disposable local database.
+    if (dbUrl.hostname !== "127.0.0.1" || dbUrl.pathname !== "/ontrac_m3_test" || dbUrl.username !== "ontrac_runtime") {
+      throw new Error("ONTRAC_TEST_DATABASE_URL must name the disposable local database and restricted role.");
+    }
+    vi.stubEnv("ONTRAC_APP_ORIGIN", origin);
+    vi.stubEnv("ONTRAC_DATABASE_URL", databaseUrl);
+    vi.stubEnv("SNAPTRADE_OAUTH_CLIENT_ID", "fixture-client");
+    vi.stubEnv("SNAPTRADE_OAUTH_CLIENT_SECRET", "fixture-server-secret");
+    vi.stubEnv("ONTRAC_TOKEN_KEY", Buffer.alloc(32, 5).toString("base64"));
+    provider.exchange.mockImplementation(async ({ code }) => grant(code));
+    provider.revoke.mockResolvedValue(undefined);
+    provider.read.mockImplementation((token: string) => {
+      const own = token.includes("owner-b") ? ["B-one"] : ["A-one", "A-two"];
+      return {
+        connections: { listBrokerageAuthorizations: async () => ({ data: [{ id: "connection", disabled: false }] }) },
+        accountInformation: {
+          listAllUserAccounts: async () => ({ data: { results: own.map(providerAccount) } }),
+          getAllAccountPositions: async ({ accountId }: { accountId: string }) => {
+            if (!own.includes(accountId)) throw new Error("Unexpected account requested.");
+            return { data: { results: accountId === "A-two" ? [] : [{
+              instrument: { kind: "stock", symbol: "TEST" }, currency: "USD", price: "100", units: "2",
+            }], data_freshness: {} } };
+          },
+          getAccountBalancesV2: async ({ accountId }: { accountId: string }) => {
+            if (!own.includes(accountId)) throw new Error("Unexpected account requested.");
+            const cash = accountId === "A-two" ? "80" : "20";
+            const total = accountId === "A-two" ? "80" : "220";
+            return { data: { account_id: accountId, cash: [{ currency: "USD", amount: cash }],
+              net_value: { currency: "USD", amount: total }, data_freshness: {}, margin: null } };
+          },
+        },
+      };
+    });
+  });
+
+  afterAll(async () => {
+    const config = configuration();
+    if (config) await database(config).end();
+    vi.unstubAllEnvs();
+  });
+
+  it("rejects a foreign origin, validates state before exchange, and consumes a denied attempt once", async () => {
+    expect((await POST(request({ action: "connect", draft }, undefined, "https://other.example"))).status).toBe(403);
+    const attempt = await start();
+    const calls = provider.exchange.mock.calls.length;
+    expect((await finish(attempt.cookie, { state: "wrong", code: "ignored" })).headers.get("location")).toBe("/?snaptrade=error");
+    expect((await finish(attempt.cookie, { state: attempt.state, error: "access_denied" })).headers.get("location")).toBe("/?snaptrade=denied");
+    expect((await finish(attempt.cookie, { state: attempt.state, code: "ignored" })).headers.get("location")).toBe("/?snaptrade=error");
+    expect(provider.exchange).toHaveBeenCalledTimes(calls);
+  });
+
+  it("preserves the draft, scopes catalog and comparisons to the owner, and updates selected totals", async () => {
+    const a = await authorize("owner-a");
+    const b = await authorize("owner-b");
+    expect(a.view).toMatchObject({ status: "connected", draft: { draft: { answers: { goal_name: "Preserved goal" } } } });
+    expect(JSON.stringify(a.view)).not.toMatch(/access-owner|refresh-owner|fixture-server-secret/);
+    const aList = await (await POST(request({ action: "accounts" }, a.cookie))).json();
+    const bList = await (await POST(request({ action: "accounts" }, b.cookie))).json();
+    expect(aList.accounts.map((item: { name: string }) => item.name)).toEqual(["A-one", "A-two"]);
+    expect(bList.accounts.map((item: { name: string }) => item.name)).toEqual(["B-one"]);
+    const selection = {
+      action: "compare", draftId: a.view.draft.id, revision: a.view.draft.revision, analysisDate: "2026-12-19",
+    };
+    const apiCalls = provider.read.mock.calls.length;
+    expect((await POST(request({ ...selection, accountIds: [bList.accounts[0].id] }, a.cookie))).status).toBe(404);
+    expect((await POST(request({ ...selection, accountIds: [aList.accounts[0].id] }, b.cookie))).status).toBe(409);
+    expect((await POST(request({ ...selection, accountIds: [aList.accounts[0].id] }))).status).toBe(401);
+    expect(provider.read).toHaveBeenCalledTimes(apiCalls);
+    const full = await (await POST(request({
+      ...selection, accountIds: aList.accounts.map((item: { id: string }) => item.id),
+    }, a.cookie))).json();
+    expect(full.comparison.totalUsd).toBe("300");
+    expect(full.accounts[0]).toMatchObject({ holdingsUsd: "200", cashUsd: "20", reportedUsd: "220" });
+    const reduced = await (await POST(request({
+      ...selection, revision: full.draft.revision, accountIds: [aList.accounts[1].id, aList.accounts[1].id],
+    }, a.cookie))).json();
+    expect(reduced.comparison.totalUsd).toBe("80");
+    expect(reduced.accounts).toHaveLength(1);
+    expect((await POST(request({
+      action: "save", draftId: a.view.draft.id, revision: a.view.draft.revision, draft,
+    }, a.cookie))).status).toBe(409);
+  });
+
+  it("coordinates refresh, stops on an ambiguous failure, and revokes on disconnect", async () => {
+    const authorized = await authorize("owner-refresh");
+    const config = configuration()!;
+    const session = await findSession(config, cookieDigest(authorized.cookie.slice(sessionCookie.length + 1)));
+    const owner = { digest: session!.digest, userId: session!.userId! };
+    const expire = () => database(config).query(
+      "update ontrac.oauth_connections set expires_at = now() - interval '1 minute' where user_id = $1", [owner.userId]);
+    await expire();
+    let release: () => void = () => {};
+    let started: () => void = () => {};
+    const refreshing = new Promise<void>((resolve) => { started = resolve; });
+    provider.refresh.mockImplementationOnce(async () => {
+      started();
+      await new Promise<void>((resolve) => { release = resolve; });
+      return grant("rotated");
+    });
+    const first = getAccess(config, owner);
+    await refreshing;
+    try {
+      await expect(getAccess(config, owner)).rejects.toMatchObject({ status: 409 });
+    } finally {
+      release();
+    }
+    const replacement = await first;
+    expect(replacement.accessToken).toBe("access-rotated");
+    const calls = provider.refresh.mock.calls.length;
+    expect((await getAccess(config, owner)).accessToken).toBe("access-rotated");
+    expect(provider.refresh).toHaveBeenCalledTimes(calls);
+
+    await expire();
+    provider.refresh.mockRejectedValueOnce(new Error("Ambiguous provider timeout"));
+    await expect(getAccess(config, owner)).rejects.toMatchObject({ status: 401 });
+    await expect(getAccess(config, owner)).rejects.toMatchObject({ status: 401 });
+    expect(provider.refresh).toHaveBeenCalledTimes(calls + 1);
+
+    provider.revoke.mockRejectedValueOnce(new Error("Network failure"));
+    expect((await POST(request({ action: "disconnect" }, authorized.cookie))).status).toBe(503);
+    const result = await POST(request({ action: "disconnect" }, authorized.cookie));
+    expect(await result.json()).toMatchObject({ status: "reauthorize", draft: { draft: { answers: { goal_name: "Preserved goal" } } } });
+    expect(provider.revoke).toHaveBeenLastCalledWith({ token: "refresh-rotated", tokenTypeHint: "refresh_token" });
+    const row = await database(config).query("select encrypted_tokens from ontrac.oauth_connections where user_id = $1", [owner.userId]);
+    expect(row.rows[0].encrypted_tokens).toBeNull();
+  });
+});
