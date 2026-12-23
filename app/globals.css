@@ -308,6 +308,11 @@ li[data-state="done"] .step-number { background: #e6efe3; border-color: #e6efe3;
 .bar-track span { height: 100%; display: block; background: #4d8260; border-radius: inherit; }
 .gap { display: inline-block; border-radius: 6px; background: var(--tint); color: var(--green-dark); padding: 2px 7px; }
 .preview-detail p { margin-top: 5px; }
+.stock-limits { margin: 12px 0; }
+.stock-limits > div { border-top: 1px solid var(--line); padding: 10px 0; }
+.stock-limits dt { display: flex; align-items: baseline; gap: 6px 10px; flex-wrap: wrap; font-size: .86rem; }
+.stock-limits dd { margin-top: 3px; color: var(--muted); font-size: .86rem; }
+.stock-limits .gap { font-size: .76rem; }
 
 .loading { color: var(--muted); }
 .goal-dialog {

@@ -1,7 +1,8 @@
+import type { AllocationResult } from "./allocation";
 import { ChoiceField, TextField } from "./question-fields";
 import {
   amountLabel, dateLabel, effectiveTiming, forcedSale, goals, lossCapacity, reserve,
-  reviewPause, willingness, withdrawalChoices, yesNo,
+  willingness, withdrawalChoices, yesNo,
   type Answers, type Errors, type Goal, type QuestionStep,
 } from "./questionnaire-model";
 
@@ -128,14 +129,14 @@ function choiceLabel(options: readonly { value: string; label: string }[], value
   return options.find((option) => option.value === value)?.label ?? "Not answered";
 }
 
-export function ReviewAnswers({ answers, errors, edit }: {
+export function ReviewAnswers({ answers, errors, allocation, edit }: {
   answers: Answers;
   errors: Record<QuestionStep, Errors>;
+  allocation: AllocationResult;
   edit: (step: QuestionStep) => void;
 }) {
   const goal = answers.goal_type ? goals[answers.goal_type].label : "Not answered";
   const timing = effectiveTiming(answers);
-  const paused = reviewPause(answers);
   const valid = Object.values(errors).every((group) => Object.keys(group).length === 0);
   const rows: Record<QuestionStep, [string, string][]> = {
     goal: [
@@ -167,10 +168,11 @@ export function ReviewAnswers({ answers, errors, edit }: {
 
   return (
     <>
-      {valid && paused === "unsure" && (
+      {valid && (allocation.status === "needs_answers" || allocation.status === "needs_clarification")
+        && allocation.allowHoldingsPreview && (
         <aside className="review-note" aria-labelledby="pause-title">
           <h2 id="pause-title">You can keep going</h2>
-          <p>You marked some answers as Unsure. Preview holdings now, or update those answers to see a reference comparison.</p>
+          <p>{allocation.reason} You can still preview holdings.</p>
         </aside>
       )}
       {(Object.keys(rows) as QuestionStep[]).map((group) => (
@@ -188,17 +190,17 @@ export function ReviewAnswers({ answers, errors, edit }: {
           </dl>
         </section>
       ))}
-      {valid && paused === "essentials" && (
+      {valid && allocation.status === "needs_review" && (
         <aside className="review-note" aria-labelledby="pause-title">
           <h2 id="pause-title">Essential expenses come first</h2>
-          <p>Your answers suggest you may need these investments to pay essentials. You can edit your answers or open the holdings-only preview.</p>
+          <p>{allocation.reason} You can edit your answers or open the holdings-only preview.</p>
         </aside>
       )}
-      {valid && paused === "separate" && (
+      {valid && allocation.status === "needs_separate_goal" && (
         <aside className="review-note" aria-labelledby="pause-title">
           <h2 id="pause-title">Use a separate goal</h2>
-          <p>The same retirement money also covers a one-time expense. Use dedicated accounts or plan that expense as a separate goal.</p>
-          <button type="button" className="text-button" onClick={() => edit("timing")}>Return to timing</button>
+          <p>{allocation.reason}</p>
+          <button type="button" className="text-button" onClick={() => edit(allocation.editStep)}>Return to timing</button>
         </aside>
       )}
     </>

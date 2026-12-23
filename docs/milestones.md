@@ -1,14 +1,14 @@
 # Ontrac milestones
 
-**M1 is ready for review.** [Run it locally](../README.md).
+**M2 is ready for review.** [Run it locally](../README.md).
 
 [Specification](spec.md) · [Six decisions](decisions.md) · [Original build plan](https://chatgpt.com/space/page_2a4c8c571c54819183e45ed3a663ec50) · [Original specification](https://chatgpt.com/space/page_b864cea1d8248191b44ebb82e1fa0ec9)
 
 | Milestone | What you review | Status |
 |---|---|---|
 | M0 | Project docs and six approved decisions | **Accepted** |
-| M1 | Questionnaire and results preview | **Ready for review** |
-| M2 | Allocation and comparison math | Pending |
+| M1 | Questionnaire and results preview | **Accepted** |
+| M2 | Allocation and comparison math | **Ready for review** |
 | M3 | Live SnapTrade accounts and holdings | Pending |
 | M4 | Sector coverage and corrections | Pending |
 | M5 | Saved analyses | Pending |
@@ -30,13 +30,14 @@ Review milestones in order. Mark **Accepted** after explicit approval. Record bl
 - [x] Locked dependencies. Type check and production build passed on Node 24. Webpack builds in the local environment.
 - [x] Four Chrome tests passed across the three goals, covering validation, Back, edits, refresh, branch changes, risk confirmation and holdings-only preview.
 - [x] Checked desktop and mobile previews visually, keyboard focus in the flow, and automated accessibility on the mobile preview.
-- [ ] User reviews the questionnaire, labeled preview and visual direction. M2 waits for acceptance.
+- [x] User reviewed and accepted M1.
 
 ### M2. Allocation math
 
-- [ ] Run all six profiles, both edits, tied limits and explanations. Check dates at each boundary and a day later, leap-day clamping, early use and withdrawals already started.
-- [ ] Check missing, unsure and conflicting answers, no reserves, risks to essentials, separate expenses, pause order, incomplete data and zero balances.
-- [ ] For the $10,000 fixture, verify 60/30/10 against 50/40/10. Expect +10, −10 and 0 points. Check order, ties and rounding.
+- [x] **49 unit tests passed.** Covered all six profiles, exact cutoffs and the next day, leap-day clamping, tied limits, paused results, incomplete and zero-value portfolios, and sorting before rounding.
+- [x] **6 Chrome tests passed.** The test holdings show 60/30/10. A house date seven years out gives 50/40/10 and gaps of +10, −10 and 0 points. Moving it to two years gives 0/0/100. Editing only the contribution keeps the same mix.
+- [x] Type check, production build and the mobile preview accessibility scan passed.
+- [ ] User reviews M2 before M3 starts.
 
 ### M3. Live SnapTrade
 

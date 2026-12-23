@@ -19,7 +19,7 @@ async function baselineRisk(page: Page, loss = "I could keep my plans") {
   await choose(page, /Could a drop in income/, "No, I have dependable support");
 }
 
-test("house answers survive Back, editing, and refresh; preview uses fixed data", async ({ page }) => {
+test("house answers survive Back, editing, and refresh; early use sets the reference", async ({ page }) => {
   await page.goto("/");
   await next(page);
   await expect(page.getByText("Choose a goal.")).toBeVisible();
@@ -67,8 +67,8 @@ test("house answers survive Back, editing, and refresh; preview uses fixed data"
 
   await page.getByRole("button", { name: "Preview results" }).click();
   await expect(page.getByText("Test data", { exact: true })).toBeVisible();
-  await expect(page.getByRole("table", { name: "Sample asset mix" }).getByRole("row", { name: /^Stocks/ })).toContainText("60%50%+10");
-  await expect(page.getByRole("table", { name: "Sample stock sectors" })).toBeVisible();
+  await expect(page.getByRole("table", { name: "Sample asset mix" }).getByRole("row", { name: /^Stocks/ })).toContainText("60%0%+60");
+  await expect(page.getByText(/Your earlier spending date is Apr 12/)).toBeVisible();
   await page.reload();
   await expect(page.getByRole("heading", { name: "Results preview" })).toBeVisible();
   await page.getByRole("button", { name: "Back to review" }).click();
@@ -113,7 +113,7 @@ test("retirement validates the high-risk response and offers a holdings-only vie
   await page.getByRole("button", { name: "Save changes" }).click();
   await expect(page.getByRole("heading", { name: "Essential expenses come first" })).toBeVisible();
   await page.getByRole("button", { name: "Preview holdings" }).click();
-  await expect(page.getByRole("columnheader", { name: "Current" })).toHaveCount(2);
+  await expect(page.getByRole("columnheader", { name: "Current" })).toHaveCount(1);
   await expect(page.getByRole("columnheader", { name: "Reference" })).toHaveCount(0);
 });
 
@@ -169,10 +169,49 @@ test("Unsure answers can reach Review and the holdings-only preview", async ({ p
   await page.getByRole("button", { name: "Preview holdings" }).click();
   await expect(page.getByRole("table", { name: "Sample asset mix" })).toBeVisible();
   await expect(page.getByRole("columnheader", { name: "Reference" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Reference unavailable" })).toBeVisible();
   await page.getByRole("button", { name: "Back to review" }).click();
   await page.getByRole("button", { name: "Edit risk" }).click();
   await expect(page.getByRole("group", { name: /How much risk/ })
     .getByRole("radio", { name: "Unsure" })).toBeChecked();
+});
+
+test("editing a house date reranks the comparison and contributions leave it unchanged", async ({ page }) => {
+  await page.clock.setFixedTime(new Date(2026, 11, 19, 12));
+  await page.goto("/");
+  await choose(page, /What are you investing for/, /^House down payment/);
+  await next(page);
+  await page.getByLabel("When do you plan to buy?").fill("2033-12-19");
+  await choose(page, /Will you need any of this money sooner/, "No");
+  await next(page);
+  await choose(page, /How much risk/, "Accept moderate swings");
+  await baselineRisk(page);
+  await next(page);
+  await page.getByRole("button", { name: "Preview results" }).click();
+
+  const table = page.getByRole("table", { name: "Sample asset mix" });
+  const stocks = table.getByRole("row", { name: /^Stocks/ });
+  const cash = table.getByRole("row", { name: /^Cash/ });
+  await expect(stocks).toContainText("60%50%+10");
+  await expect(table.getByRole("row", { name: /^Bonds/ })).toContainText("30%40%−10");
+  await expect(cash).toContainText("10%10%0");
+  await expect(page.getByText("Sets the mix", { exact: true })).toHaveCount(2);
+  await page.getByRole("button", { name: "Back to review" }).click();
+  await page.getByRole("button", { name: "Edit timing" }).click();
+  await page.getByLabel("When do you plan to buy?").fill("2028-12-19");
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await page.getByRole("button", { name: "Preview results" }).click();
+  await expect(table.getByRole("row").nth(1)).toContainText("Cash / short-term");
+  await expect(cash).toContainText("10%100%−90");
+  await expect(stocks).toContainText("60%0%+60");
+  await expect(page.getByText("Sets the mix", { exact: true })).toHaveCount(1);
+  const before = await table.innerText();
+  await page.getByRole("button", { name: "Back to review" }).click();
+  await page.getByRole("button", { name: "Edit goal" }).click();
+  await page.getByLabel(/How much do you expect to add/).fill("250");
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await page.getByRole("button", { name: "Preview results" }).click();
+  await expect(table).toHaveText(before.replace(/\s+/g, " ").trim(), { useInnerText: true });
 });
 
 test("mobile layout and keyboard flow pass an automated accessibility check", async ({ page }) => {

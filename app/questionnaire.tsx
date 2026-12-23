@@ -1,22 +1,22 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { selectAllocation } from "./allocation";
 import { GoalQuestions, ReviewAnswers, RiskQuestions, TimingQuestions } from "./questionnaire-steps";
 import {
-  emptyBranch, goals, localDate, restoreDraft, reviewPause, saveDraft, validateStep,
-  type Answers, type Draft, type Errors, type Goal, type QuestionStep, type Step,
+  emptyBranch, goals, localDate, questionSteps, restoreDraft, saveDraft, validateStep,
+  type Answers, type Draft, type Errors, type Goal, type Step,
 } from "./questionnaire-model";
 import { ResultsPreview } from "./results-preview";
 
 const steps = ["goal", "timing", "risk", "review"] as const;
-const questionSteps = ["goal", "timing", "risk"] as const;
 
 const stepInfo: Record<Step, { label: string; title: string; description: string }> = {
   goal: { label: "Goal", title: "Start with your goal", description: "Choose one goal for this portfolio check." },
   timing: { label: "Timing", title: "Set your timeline", description: "Tell us when you expect to first use the money." },
   risk: { label: "Risk", title: "Where do you stand on risk?", description: "Think about what you could live with and what a loss would change." },
   review: { label: "Review", title: "Review your answers", description: "Check your goal, timing and risk choices before opening the preview." },
-  preview: { label: "Results", title: "Results preview", description: "See how the portfolio comparison will look." },
+  preview: { label: "Results", title: "Results preview", description: "See your goal’s comparison with test holdings." },
 };
 
 function Progress({ step }: { step: Step }) {
@@ -94,11 +94,13 @@ export function Questionnaire() {
     if (!draft || step === "preview") return;
 
     if (step === "review") {
-      const incomplete = questionSteps.find((group) => Object.keys(validateStep(group, draft.answers, localDate())).length > 0);
+      const today = localDate();
+      const incomplete = questionSteps.find((group) => Object.keys(validateStep(group, draft.answers, today)).length > 0);
       if (incomplete) {
         goTo(incomplete, true);
-      } else if (reviewPause(draft.answers) !== "separate") {
-        goTo("preview");
+      } else {
+        const result = selectAllocation(draft.answers, today);
+        if (result.status === "selected" || result.allowHoldingsPreview) goTo("preview");
       }
       return;
     }
@@ -127,10 +129,10 @@ export function Questionnaire() {
     risk: validateStep("risk", answers, today),
   };
   const incomplete = reviewErrors ? Object.values(reviewErrors).some((group) => Object.keys(group).length > 0) : true;
-  const pause = answers ? reviewPause(answers) : null;
-  const holdingsOnly = pause === "essentials" || pause === "unsure";
+  const allocation = answers ? selectAllocation(answers, today) : null;
+  const holdingsOnly = allocation?.status !== "selected" && allocation?.allowHoldingsPreview;
   // Recheck before showing a restored preview, including dates that may now be past.
-  const canShowPreview = step === "preview" && !incomplete && pause !== "separate";
+  const canShowPreview = step === "preview" && !incomplete && (allocation?.status === "selected" || holdingsOnly);
   const errors = attempted && reviewErrors && step !== "review" && step !== "preview" ? reviewErrors[step] : {};
   const { title, description } = stepInfo[step];
   const buttonLabel = draft?.editing
@@ -170,10 +172,10 @@ export function Questionnaire() {
                 {step === "goal" && <GoalQuestions {...{ answers, errors, update, chooseGoal }} />}
                 {step === "timing" && <TimingQuestions {...{ answers, errors, update }} />}
                 {step === "risk" && <RiskQuestions {...{ answers, errors, update }} />}
-                {step === "review" && reviewErrors && (
-                  <ReviewAnswers answers={answers} errors={reviewErrors} edit={(group) => goTo(group, true)} />
+                {step === "review" && reviewErrors && allocation && (
+                  <ReviewAnswers answers={answers} errors={reviewErrors} allocation={allocation} edit={(group) => goTo(group, true)} />
                 )}
-                {canShowPreview && <ResultsPreview holdingsOnly={holdingsOnly} />}
+                {canShowPreview && allocation && <ResultsPreview allocation={allocation} edit={(group) => goTo(group, true)} />}
                 {step === "preview" && !canShowPreview && <p>Review your answers before opening the preview again.</p>}
               </div>
               <div className="panel-footer">
@@ -182,7 +184,7 @@ export function Questionnaire() {
                     <span aria-hidden="true">←</span> {step === "preview" || draft.editing ? "Back to review" : "Back"}
                   </button>
                 )}
-                {step !== "preview" && !(step === "review" && !incomplete && pause === "separate") && (
+                {step !== "preview" && !(step === "review" && !incomplete && allocation?.status === "needs_separate_goal") && (
                   <button type="submit" className="primary-button">{buttonLabel} <span aria-hidden="true">→</span></button>
                 )}
               </div>

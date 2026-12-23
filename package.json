@@ -10,12 +10,14 @@
     "build": "next build --webpack",
     "start": "next start",
     "typecheck": "tsc --noEmit",
+    "test": "vitest run app",
     "test:e2e": "playwright test"
   },
   "dependencies": {
     "@fontsource-variable/dm-sans": "5.3.1",
     "@fontsource/instrument-serif": "5.3.1",
     "@tailwindcss/postcss": "4.3.5",
+    "decimal.js": "10.6.0",
     "next": "16.5.3",
     "react": "19.3.1",
     "react-dom": "19.3.1",
@@ -28,6 +30,7 @@
     "@types/node": "24.19.5",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
-    "typescript": "5.9.3"
+    "typescript": "5.9.3",
+    "vitest": "5.1.2"
   }
 }

@@ -151,7 +151,7 @@ export function localDate(date = new Date()) {
   return [year, month, day].join("-");
 }
 
-function isCalendarDate(value: string): boolean {
+export function isCalendarDate(value: string): boolean {
   const date = new Date(value + "T00:00:00Z");
   return /^\d{4}-\d{2}-\d{2}$/.test(value)
     && !Number.isNaN(date.getTime())
@@ -164,65 +164,84 @@ function amountError(value: string | null, required: boolean, positive: boolean)
   if (positive && !/[1-9]/.test(value)) return "Enter an amount greater than $0.";
 }
 
-export function validateStep(step: QuestionStep, answers: Answers, today: string): Errors {
-  const errors: Errors = {};
+export const questionSteps = ["goal", "timing", "risk"] as const;
+
+export type QuestionIssue = {
+  field: Field;
+  step: QuestionStep;
+  status: "needs_answers" | "needs_clarification";
+  message: string;
+  allowHoldingsPreview: boolean;
+};
+
+export function getStepIssues(step: QuestionStep, answers: Answers, today: string): QuestionIssue[] {
+  const issues: QuestionIssue[] = [];
+  const missing = (field: Field, message: string, allowHoldingsPreview = false) => {
+    issues.push({ field, step, status: "needs_answers", message, allowHoldingsPreview });
+  };
+  const clarify = (field: Field, message: string, allowHoldingsPreview = false) => {
+    issues.push({ field, step, status: "needs_clarification", message, allowHoldingsPreview });
+  };
+  const checkChoice = (field: Field, message: string) => {
+    if (answers[field] === null) missing(field, message);
+    if (answers[field] === "unsure") missing(field, message, true);
+  };
+
   if (step === "goal") {
-    if (!answers.goal_type) errors.goal_type = "Choose a goal.";
-    if ((answers.goal_name?.length ?? 0) > 80) errors.goal_name = "Use 80 characters or fewer.";
+    if (!answers.goal_type) missing("goal_type", "Choose a goal.");
+    if ((answers.goal_name?.length ?? 0) > 80) clarify("goal_name", "Use 80 characters or fewer.");
     const contribution = amountError(answers.monthly_contribution_usd, false, false);
-    if (contribution) errors.monthly_contribution_usd = contribution;
+    if (contribution) clarify("monthly_contribution_usd", contribution);
     if (answers.goal_type === "house" || answers.goal_type === "savings") {
       const amount = amountError(answers.target_usd, answers.goal_type === "savings", true);
-      if (amount) errors.target_usd = amount;
+      if (amount && answers.target_usd === null) missing("target_usd", amount);
+      else if (amount) clarify("target_usd", amount);
     }
   }
 
   if (step === "timing" && answers.goal_type === "retirement") {
-    if (answers.withdrawal_started === null) errors.withdrawal_started = "Choose when withdrawals start.";
+    if (answers.withdrawal_started === null) missing("withdrawal_started", "Choose when withdrawals start.");
     if (answers.withdrawal_started === false) {
       const date = answers.withdrawal_date;
-      if (!date) errors.withdrawal_date = "Enter a withdrawal date.";
-      else if (!isCalendarDate(date) || date < today) errors.withdrawal_date = "Choose today or a future date.";
+      if (!date) missing("withdrawal_date", "Enter a withdrawal date.");
+      else if (!isCalendarDate(date) || date < today) clarify("withdrawal_date", "Choose today or a future date.");
     }
-    if (!answers.separate_expense) {
-      errors.separate_expense = "Choose whether you have a separate expense.";
-    }
+    checkChoice("separate_expense", "Choose whether you have a separate expense.");
   }
 
   if (step === "timing" && (answers.goal_type === "house" || answers.goal_type === "savings")) {
     const target = answers.target_date;
-    if (!target) errors.target_date = "Enter a date for your goal.";
-    else if (!isCalendarDate(target) || target <= today) errors.target_date = "Choose a date after today.";
-    if (!answers.early_use) {
-      errors.early_use = "Choose whether you need the money sooner.";
-    }
+    const validTarget = target && isCalendarDate(target) && target > today;
+    if (!target) missing("target_date", "Enter a date for your goal.");
+    else if (!validTarget) clarify("target_date", "Choose a date after today.");
+    checkChoice("early_use", "Choose whether you need the money sooner.");
     if (answers.early_use === "yes") {
       const date = answers.early_date;
-      if (!date) errors.early_date = "Enter the first day you will need the money.";
-      else if (!isCalendarDate(date) || date < today) errors.early_date = "Choose today or a future date.";
-      else if (target && !errors.target_date && date >= target) {
-        errors.early_date = "Choose a date before your goal date.";
-      }
+      if (!date) missing("early_date", "Enter the first day you will need the money.");
+      else if (!isCalendarDate(date) || date < today) clarify("early_date", "Choose today or a future date.");
+      else if (validTarget && date >= target) clarify("early_date", "Choose a date before your goal date.");
     }
   }
 
   if (step === "risk") {
-    if (!answers.willingness) errors.willingness = "Choose a risk preference.";
+    checkChoice("willingness", "Choose a risk preference.");
     if (answers.willingness === "large") {
-      if (!answers.loss_response) errors.loss_response = "Answer the example about a drop in value.";
-      else if (answers.loss_response === "no" && !answers.risk_confirmed) {
-        errors.risk_confirmed = "Confirm large swings or choose a different risk preference.";
+      if (!answers.loss_response) missing("loss_response", "Answer the example about a drop in value.");
+      else if (answers.loss_response !== "yes" && !answers.risk_confirmed) {
+        clarify("risk_confirmed", "Confirm large swings or choose a different risk preference.", answers.loss_response === "unsure");
       }
     }
-    if (!answers.loss_capacity) {
-      errors.loss_capacity = "Choose how a large loss would affect your plans.";
-    }
-    if (!answers.reserve) errors.reserve = "Choose how much emergency money you have.";
-    if (!answers.forced_sale_risk) {
-      errors.forced_sale_risk = "Choose how a change in income or payments could affect you.";
-    }
+    checkChoice("loss_capacity", "Choose how a large loss would affect your plans.");
+    checkChoice("reserve", "Choose how much emergency money you have.");
+    checkChoice("forced_sale_risk", "Choose how a change in income or payments could affect you.");
   }
-  return errors;
+  return issues;
+}
+
+export function validateStep(step: QuestionStep, answers: Answers, today: string): Errors {
+  return Object.fromEntries(getStepIssues(step, answers, today)
+    .filter((issue) => !issue.allowHoldingsPreview)
+    .map(({ field, message }) => [field, message]));
 }
 
 export function effectiveTiming(answers: Answers) {
@@ -233,21 +252,6 @@ export function effectiveTiming(answers: Answers) {
   return answers.early_use === "no" ? answers.target_date : null;
 }
 
-export function reviewPause(answers: Answers) {
-  const uncertainTiming = answers.goal_type === "retirement"
-    ? answers.separate_expense === "unsure"
-    : answers.early_use === "unsure";
-  const uncertainRisk = answers.willingness === "unsure"
-    || answers.loss_capacity === "unsure"
-    || answers.reserve === "unsure"
-    || answers.forced_sale_risk === "unsure"
-    || (answers.willingness === "large" && answers.loss_response === "unsure" && !answers.risk_confirmed);
-
-  if (uncertainTiming || uncertainRisk) return "unsure";
-  if (answers.loss_capacity === "essentials" || answers.forced_sale_risk === "yes") return "essentials";
-  if (answers.goal_type === "retirement" && answers.separate_expense === "yes") return "separate";
-  return null;
-}
 
 export function dateLabel(value: string | null) {
   if (!value) return "Not answered";
