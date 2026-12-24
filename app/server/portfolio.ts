@@ -88,7 +88,9 @@ export function normalizeSnapshot(account: AccountRow, positions: AllAccountPosi
       id, asset: "cash", usdValue: null, unsupported, cashEquivalentInBalance: true,
       details: { label, kind, usdValue: null, method: "counted_in_cash", reason: null },
     };
-    const value = !unsupported && kind === "stock" && position.currency === "USD" && units !== null && price !== null
+    // A per-share price verifies the dollar value, even when the ETF's asset split is unknown.
+    const pricedByShare = kind === "stock" || kind === "etf";
+    const value = !unsupported && pricedByShare && position.currency === "USD" && units !== null && price !== null
       ? usd(units.times(price))
       : null;
     return {
@@ -97,7 +99,7 @@ export function normalizeSnapshot(account: AccountRow, positions: AllAccountPosi
         label, kind, usdValue: value, method: value === null ? "unavailable" : "shares_times_price",
         reason: value !== null ? null : unsupported ? "Unsupported position"
           : position.currency && position.currency !== "USD" ? "USD valuation unavailable"
-          : kind === "stock" ? "USD price or quantity unavailable" : "SnapTrade did not supply a verified USD market value",
+          : pricedByShare ? "USD price or quantity unavailable" : "SnapTrade did not supply a verified USD market value",
       },
     };
   });

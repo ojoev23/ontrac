@@ -132,7 +132,7 @@ Keep all warnings, even when one status takes priority.
 ### Assets
 
 - Add selected, deduplicated USD holdings and cash. Record positions skipped because SnapTrade already counts them as cash (`cash_equivalent`). Keep reported and calculated totals.
-- Prefer the verified broker USD value. A simple long stock can use quantity × verified USD price with a label. Missing values are null with reasons. V1 uses no FX conversion or assumed multipliers.
+- Prefer the verified broker USD value. For simple long stocks and ETFs, label shares × verified USD price and check the account total. Keep ETF values in Unknown until the asset split is verified. Missing values are null with reasons. V1 uses no FX conversion or assumed multipliers.
 - Apply verified fractions across stocks, bonds, cash / short-term, Other and Unknown. Cash includes money-market funds, cash equivalents and verified Treasury bills with up to one year left. Bond funds stay in bonds.
 - Divide category value by total USD for its share. Include valued Unknown in the total. Other has a 0% target. Put Unknown below ranked rows with no target or gap and an action to correct it.
 - Show classified USD ÷ total USD as coverage. Mark a direction uncertain if unknown assets could change it.

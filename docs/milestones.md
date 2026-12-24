@@ -44,6 +44,8 @@ Review milestones in order. Mark **Accepted** after explicit approval. Record bl
 - [x] **64 tests passed**, including a disposable PostgreSQL 16 database with the migration applied and the restricted runtime role. Provider fixtures verified state, canceled and reused callbacks, draft transfer, two-user ownership, token rotation and revocation, and selected totals changing from $300 to $80. Unit tests verified PKCE, nonce, identity claims, missing USD valuations, cash handling, reconciliation and empty accounts.
 - [x] **7 Chrome tests**, type check and production build passed. The new browser check used account fixtures to verify selection, retry, disconnect and retained answers.
 - [x] Verified the Supabase runtime role can access all six tables. The user connected through Test OAuth and saw holdings and cash. The first comparison omitted ETF values and failed reconciliation.
+- [x] Added the approved ETF valuation rule. All 66 tests passed, including fractional ETF shares, cash counted once and a mismatched account total. Type check, build and the SnapTrade Chrome fixture passed. The fixture showed ETF dollars in Unknown.
+- [ ] Rerun the connected account after the ETF fix and confirm holdings plus cash match the reported total within tolerance.
 - [ ] Verify live cancellation, consent scopes, token refresh and revocation.
 - [ ] Compare holdings, cash and per-account USD totals against a connected test brokerage. Confirm dates, disabled/cached data, cash-equivalent reporting and any fund values the API can verify. Repeat account isolation with two real Personal users.
 - [ ] Mark M3 ready only after the live checks pass.

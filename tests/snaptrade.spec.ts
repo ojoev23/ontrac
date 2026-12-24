@@ -39,14 +39,19 @@ test("select accounts, retry a failed fetch, and disconnect without losing the d
     }
     const chosen = accounts.filter((account) => action.accountIds.includes(account.id));
     const selected = chosen.map((account) => ({
-      id: account.id, asset: "cash" as const, usdValue: account.id === "main" ? "200" : "80",
+      id: account.id, asset: account.id === "main" ? "unknown" as const : "cash" as const,
+      usdValue: account.id === "main" ? "200" : "80",
     }));
     const result: PortfolioView = {
       comparison: compareAssets(selected, { stocks: 50, bonds: 40, cash: 10, usStocks: 35, nonUsStocks: 15 }),
       accounts: chosen.map((account, i) => ({
-        id: account.id, name: account.name, reportedUsd: selected[i].usdValue, holdingsUsd: "0",
-        cashUsd: selected[i].usdValue, calculatedUsd: selected[i].usdValue, cashComplete: true,
-        positionsAsOf: null, balancesAsOf: null, outOfBalance: false, positions: [],
+        id: account.id, name: account.name, reportedUsd: selected[i].usdValue,
+        holdingsUsd: account.id === "main" ? "200" : "0", cashUsd: account.id === "main" ? "0" : "80",
+        calculatedUsd: selected[i].usdValue, cashComplete: true,
+        positionsAsOf: null, balancesAsOf: null, outOfBalance: false,
+        positions: account.id === "main"
+          ? [{ label: "TEST", kind: "etf", method: "shares_times_price", usdValue: "200", reason: null }]
+          : [{ label: "USD cash", kind: "cash", method: "cash", usdValue: "80", reason: null }],
       })),
       fetchedAt: "2026-12-22T15:00:00Z",
       draft: { ...saved, selectedAccountIds: action.accountIds },
@@ -62,6 +67,9 @@ test("select accounts, retry a failed fetch, and disconnect without losing the d
   await expect(page.getByRole("alert").filter({ hasText: "SnapTrade could not load the data" })).toBeVisible();
   await compare.click();
   await expect(page.getByText("$280", { exact: false }).first()).toBeVisible();
+  await page.getByText("Main brokerage · $200 known USD").click();
+  await expect(page.getByText("TEST · $200 (shares × USD price) · Asset mix unknown")).toBeVisible();
+  await expect(page.getByRole("row", { name: /Unknown.*71.43%/ })).toBeVisible();
   await page.getByRole("checkbox", { name: /Main brokerage/ }).uncheck();
   await expect(page.getByRole("table", { name: "Selected account asset mix" })).toHaveCount(0);
   await compare.click();

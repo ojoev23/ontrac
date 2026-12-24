@@ -145,6 +145,7 @@ function AccountEvidence({ account }: { account: AccountTotals }) {
             <strong>{position.label}</strong>{" · "}
             {position.usdValue === null ? position.method === "counted_in_cash" ? "Included in cash" : position.reason
               : displayUsd(position.usdValue) + (position.method === "shares_times_price" ? " (shares × USD price)" : "")}
+            {position.kind === "etf" && position.method === "shares_times_price" && " · Asset mix unknown"}
           </li>
         ))}
       </ul>

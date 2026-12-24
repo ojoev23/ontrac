@@ -62,10 +62,46 @@ describe("SnapTrade account and position mapping", () => {
     expect(compareAssets(result.holdings, null).status).toBe("ready");
   });
 
-  it("withholds percentages for a fund without a verified USD value", () => {
-    const result = snapshot([position("etf")]);
-    expect(result.totals.positions[0]).toMatchObject({ usdValue: null, method: "unavailable" });
-    expect(compareAssets(result.holdings, null)).toMatchObject({ status: "unvalued", totalUsd: "20.25", rows: [] });
+  it("reconciles fractional ETF shares and cash without assuming the funds are stocks", () => {
+    const result = snapshot([
+      position("etf", { units: "1.25", price: "80.04" }),
+      position("etf", { units: "0.5", price: "199.90" }),
+      position("mutualfund", { cash_equivalent: true, units: "20.25", price: "1" }),
+    ], balances({ net_value: { currency: "USD", amount: "220.25" } }));
+    expect(result.totals).toMatchObject({
+      holdingsUsd: "200", cashUsd: "20.25", calculatedUsd: "220.25", outOfBalance: false,
+      positions: [
+        { method: "shares_times_price", usdValue: "100.05" },
+        { method: "shares_times_price", usdValue: "99.95" },
+        { method: "counted_in_cash", usdValue: null },
+        { method: "cash", usdValue: "20.25" },
+      ],
+    });
+    const comparison = compareAssets(result.holdings, null, result.totals.reportedUsd);
+    expect(comparison.status).toBe("partial");
+    expect(comparison.rows).toContainEqual(expect.objectContaining({ asset: "unknown", usdValue: "200" }));
+    expect(comparison.rows).toContainEqual(expect.objectContaining({ asset: "stocks", usdValue: "0" }));
+  });
+
+  it("pauses when priced ETFs and cash still differ from the reported total", () => {
+    const result = snapshot([position("etf", { price: "99" })]);
+    expect(result.totals).toMatchObject({ calculatedUsd: "1010.25", outOfBalance: true });
+    expect(compareAssets(result.holdings, null, result.totals.reportedUsd))
+      .toMatchObject({ status: "needs_reconciliation", rows: [] });
+  });
+
+  it("withholds percentages for funds without a verified USD value", () => {
+    for (const fund of [
+      position("etf", { price: null, cost_basis: "100" }),
+      position("etf", { units: null }),
+      position("etf", { currency: "CAD" }),
+      position("etf", { currency: null }),
+      position("mutualfund"),
+    ]) {
+      const result = snapshot([fund]);
+      expect(result.totals.positions[0]).toMatchObject({ usdValue: null, method: "unavailable" });
+      expect(compareAssets(result.holdings, null)).toMatchObject({ status: "unvalued", totalUsd: "20.25", rows: [] });
+    }
   });
 
   it("withholds percentages for foreign cash or missing USD stock prices", () => {
@@ -81,8 +117,12 @@ describe("SnapTrade account and position mapping", () => {
   });
 
   it("flags shorts and derivatives even without a usable market value", () => {
-    for (const positions of [[position("stock", { units: "-1" })], [position("option")]]) {
-      expect(compareAssets(snapshot(positions).holdings, null).status).toBe("unsupported");
+    const leveraged = position("etf");
+    leveraged.instrument.is_leveraged = true;
+    for (const item of [position("stock", { units: "-1" }), position("etf", { units: "-1" }), leveraged, position("option")]) {
+      const result = snapshot([item]);
+      expect(result.totals.positions[0].usdValue).toBeNull();
+      expect(compareAssets(result.holdings, null).status).toBe("unsupported");
     }
   });
 
