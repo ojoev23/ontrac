@@ -9,7 +9,7 @@
 | M0 | Project docs and six approved decisions | **Accepted** |
 | M1 | Questionnaire and results preview | **Accepted** |
 | M2 | Allocation and comparison math | **Accepted** |
-| M3 | Live SnapTrade accounts and holdings | **Blocked · Test OAuth and Supabase setup** |
+| M3 | Live SnapTrade accounts and holdings | **In progress · Live verification** |
 | M4 | Sector coverage and corrections | Pending |
 | M5 | Saved analyses | Pending |
 | M6 | Deployed app and reviewer access | Pending |
@@ -43,9 +43,10 @@ Review milestones in order. Mark **Accepted** after explicit approval. Record bl
 
 - [x] **64 tests passed**, including a disposable PostgreSQL 16 database with the migration applied and the restricted runtime role. Provider fixtures verified state, canceled and reused callbacks, draft transfer, two-user ownership, token rotation and revocation, and selected totals changing from $300 to $80. Unit tests verified PKCE, nonce, identity claims, missing USD valuations, cash handling, reconciliation and empty accounts.
 - [x] **7 Chrome tests**, type check and production build passed. The new browser check used account fixtures to verify selection, retry, disconnect and retained answers.
-- [ ] Apply the migration to Supabase. Confirm the runtime role and verify real consent, identity claims, callback, refresh and revocation with a Test OAuth app on localhost.
+- [x] Verified the Supabase runtime role can access all six tables. The user connected through Test OAuth and saw holdings and cash. The first comparison omitted ETF values and failed reconciliation.
+- [ ] Verify live cancellation, consent scopes, token refresh and revocation.
 - [ ] Compare holdings, cash and per-account USD totals against a connected test brokerage. Confirm dates, disabled/cached data, cash-equivalent reporting and any fund values the API can verify. Repeat account isolation with two real Personal users.
-- [ ] Mark M3 ready only after the live checks pass. Credentials and connected test access were unavailable during implementation.
+- [ ] Mark M3 ready only after the live checks pass.
 
 ### M4. Sector coverage
 

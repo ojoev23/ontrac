@@ -125,12 +125,19 @@ function ReferenceExplanation({ allocation }: { allocation: SelectedAllocation }
 
 function AccountEvidence({ account }: { account: AccountTotals }) {
   const date = (value: string | null) => value ? new Date(value).toLocaleString() : "Update time unavailable";
+  const hasMissingHoldings = account.positions.some((position) =>
+    position.method === "unavailable" && position.kind !== "cash");
+  const holdings = hasMissingHoldings && account.holdingsUsd === "0"
+    ? "unavailable"
+    : displayUsd(account.holdingsUsd) + (hasMissingHoldings ? " known" : "");
   return (
     <details className="account-evidence">
       <summary>{account.name} · {displayUsd(account.calculatedUsd)} known USD</summary>
-      <p>Holdings {displayUsd(account.holdingsUsd)} · Cash {displayUsd(account.cashUsd)}{account.cashComplete ? "" : " known"}</p>
+      <p>Holdings {holdings} · Cash {displayUsd(account.cashUsd)}{account.cashComplete ? "" : " known"}</p>
       <p>SnapTrade reported total {account.reportedUsd === null ? "unavailable" : displayUsd(account.reportedUsd)}</p>
-      {account.outOfBalance && <p className="field-error">Totals differ beyond tolerance. Refresh or review this account.</p>}
+      {account.outOfBalance && <p className="field-error">{hasMissingHoldings || !account.cashComplete
+        ? "The known subtotal differs from SnapTrade’s total. Some values are missing."
+        : "Totals differ beyond tolerance. Refresh or review this account."}</p>}
       <p>Positions as of {date(account.positionsAsOf)} · Balances as of {date(account.balancesAsOf)}</p>
       <ul>
         {account.positions.map((position, index) => (
