@@ -4,6 +4,7 @@ import { compareAssets, type Asset, type AssetComparison } from "./asset-compari
 import { amountLabel, dateLabel, type QuestionStep } from "./questionnaire-model";
 import { testHoldings } from "./test-holdings";
 import type { AccountTotals, PortfolioView } from "./snaptrade-contract";
+import { PositionClassification, SectorPanel, type EditClassification } from "./sector-panel";
 
 const assetLabels: Record<Asset, string> = {
   stocks: "Stocks",
@@ -60,7 +61,7 @@ function AssetMix({ comparison, hasReference, sample }: { comparison: AssetCompa
         </div>
       ) : (
         <>
-          {comparison.status === "partial" && (
+          {comparison.coveragePercent !== "100" && (
             <p className="field-hint">{displayedNumber(comparison.coveragePercent ?? "0").toFixed()}% classified. Unknown holdings can affect differences.</p>
           )}
           <table className="comparison">
@@ -123,7 +124,7 @@ function ReferenceExplanation({ allocation }: { allocation: SelectedAllocation }
   );
 }
 
-function AccountEvidence({ account }: { account: AccountTotals }) {
+function AccountEvidence({ account, save }: { account: AccountTotals; save?: EditClassification }) {
   const date = (value: string | null) => value ? new Date(value).toLocaleString() : "Update time unavailable";
   const hasMissingHoldings = account.positions.some((position) =>
     position.method === "unavailable" && position.kind !== "cash");
@@ -145,7 +146,10 @@ function AccountEvidence({ account }: { account: AccountTotals }) {
             <strong>{position.label}</strong>{" · "}
             {position.usdValue === null ? position.method === "counted_in_cash" ? "Included in cash" : position.reason
               : displayUsd(position.usdValue) + (position.method === "shares_times_price" ? " (shares × USD price)" : "")}
-            {position.kind === "etf" && position.method === "shares_times_price" && " · Asset mix unknown"}
+            {position.classification && save
+              ? <PositionClassification key={JSON.stringify([position.classification.key, position.classification.correction])}
+                  info={position.classification} save={save} />
+              : position.kind === "etf" && position.method === "shares_times_price" && " · Asset mix unknown"}
           </li>
         ))}
       </ul>
@@ -153,10 +157,11 @@ function AccountEvidence({ account }: { account: AccountTotals }) {
   );
 }
 
-export function ResultsPreview({ allocation, edit, portfolio }: {
+export function ResultsPreview({ allocation, edit, portfolio, saveClassification }: {
   allocation: AllocationResult;
   edit: (step: QuestionStep) => void;
   portfolio?: PortfolioView;
+  saveClassification?: EditClassification;
 }) {
   const hasReference = allocation.status === "selected";
   const comparison = portfolio?.comparison ?? compareAssets(testHoldings, hasReference ? allocation.weights : null);
@@ -168,10 +173,13 @@ export function ResultsPreview({ allocation, edit, portfolio }: {
           : hasReference ? "Current weights use sample holdings. The reference uses your answers." : "Current weights use sample holdings."}</p>
       </aside>
       <AssetMix comparison={comparison} hasReference={hasReference} sample={!portfolio} />
+      {portfolio?.exposure && <SectorPanel view={portfolio.exposure} hasReference={hasReference} />}
       {portfolio && (
         <section className="preview-detail" aria-labelledby="selected-account-totals">
           <h2 id="selected-account-totals">Account totals and holdings</h2>
-          {portfolio.accounts.map((account) => <AccountEvidence key={account.id} account={account} />)}
+          <p>{portfolio.correctionsAvailable ? "Open an account to review or correct classifications."
+            : "Apply the M4 database migration to enable corrections and caching."}</p>
+          {portfolio.accounts.map((account) => <AccountEvidence key={account.id} account={account} save={saveClassification} />)}
         </section>
       )}
       {hasReference ? comparison.rows.length > 0 && <ReferenceExplanation allocation={allocation} /> : (

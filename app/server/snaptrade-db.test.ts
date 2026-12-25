@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { GET, POST } from "../api/snaptrade/route";
 import { GET as callback } from "../oauth/snaptrade/callback/route";
 import { restoreDraft } from "../questionnaire-model";
+import { single } from "../exposure";
 import { configuration, database } from "./config";
 import { findSession, getAccess, sessionCookie, cookieDigest } from "./snaptrade-store";
 
@@ -94,6 +95,16 @@ function providerAccount(id: string) {
 
 describe.skipIf(!databaseUrl)("SnapTrade handlers with private PostgreSQL and provider fixtures", () => {
   beforeAll(() => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      const ticker = url.split("/").pop()!.split(".")[0].toUpperCase();
+      const stock = ticker === "TEST";
+      return Response.json({
+        ticker, license: "CC BY 4.0", sector: "Information Technology", as_of: "2026-12-15",
+        identifiers: { asset_type: stock ? "stock" : "etf", exchange: ticker === "VTI" ? "NYSE Arca" : "Nasdaq" },
+        stock_pct: 80, holdings_as_of: "2026-09-30", category: { asset_class: "equity" },
+        breakdown: { sectors_pct: { technology: 40 } },
+      });
+    }));
     const dbUrl = new URL(databaseUrl!);
     // The test only writes to an explicitly named, disposable local database.
     if (dbUrl.hostname !== "127.0.0.1" || dbUrl.pathname !== "/ontrac_m3_test" || dbUrl.username !== "ontrac_runtime") {
@@ -115,7 +126,7 @@ describe.skipIf(!databaseUrl)("SnapTrade handlers with private PostgreSQL and pr
           getAllAccountPositions: async ({ accountId }: { accountId: string }) => {
             if (!own.includes(accountId)) throw new Error("Unexpected account requested.");
             return { data: { results: accountId === "A-two" ? [] : [{
-              instrument: { kind: "stock", symbol: "TEST" }, currency: "USD", price: "100", units: "2",
+              instrument: { kind: "stock", symbol: "TEST", exchange: "XNAS", id: "test-id" }, currency: "USD", price: "100", units: "2",
             }], data_freshness: {} } };
           },
           getAccountBalancesV2: async ({ accountId }: { accountId: string }) => {
@@ -134,6 +145,7 @@ describe.skipIf(!databaseUrl)("SnapTrade handlers with private PostgreSQL and pr
     const config = configuration();
     if (config) await database(config).end();
     vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
   });
 
   it("rejects a foreign origin, validates state before exchange, and consumes a denied attempt once", async () => {
@@ -167,6 +179,11 @@ describe.skipIf(!databaseUrl)("SnapTrade handlers with private PostgreSQL and pr
       ...selection, accountIds: aList.accounts.map((item: { id: string }) => item.id),
     }, a.cookie))).json();
     expect(full.comparison.totalUsd).toBe("300");
+    expect(full.exposure).toMatchObject({ equity: "200", coverage: "100", benchmarkCoverage: "50" });
+    expect(vi.mocked(fetch).mock.calls.map(([url]) => url).sort()).toEqual([
+      "https://tickerinside.com/api/v1/fund/vti.json", "https://tickerinside.com/api/v1/fund/vxus.json",
+      "https://tickerinside.com/api/v1/sec/test.json",
+    ]);
     expect(full.accounts[0]).toMatchObject({ holdingsUsd: "200", cashUsd: "20", reportedUsd: "220" });
     const reduced = await (await POST(request({
       ...selection, revision: full.draft.revision, accountIds: [aList.accounts[1].id, aList.accounts[1].id],
@@ -176,6 +193,33 @@ describe.skipIf(!databaseUrl)("SnapTrade handlers with private PostgreSQL and pr
     expect((await POST(request({
       action: "save", draftId: a.view.draft.id, revision: a.view.draft.revision, draft,
     }, a.cookie))).status).toBe(409);
+  });
+
+  it("isolates corrections by user, retains through refresh and resets using the cached import", async () => {
+    const first = await authorize("owner-edit");
+    const other = await authorize("owner-other");
+    async function run(user: typeof first, change?: unknown) {
+      const { accounts } = await (await POST(request({ action: "accounts" }, user.cookie))).json();
+      const { draft } = await (await GET(request(undefined, user.cookie))).json();
+      return POST(request({ action: "compare", draftId: draft.id, revision: draft.revision, analysisDate: "2026-12-19",
+        accountIds: [accounts[0].id], change }, user.cookie));
+    }
+    const initial = await (await run(first)).json();
+    const key = initial.accounts[0].positions[0].classification.key;
+    const correction = { assets: single("bonds"), sectors: {} };
+    expect((await run(first, { key: "f".repeat(64), correction })).status).toBe(409);
+    const edited = await (await run(first, { key, correction })).json();
+    expect(edited.comparison.totalUsd).toBe(initial.comparison.totalUsd);
+    expect(edited.exposure.equity).toBeNull();
+    expect((await (await run(other)).json()).exposure.equity).toBe("200");
+    const refreshed = await (await run(first)).json();
+    expect(refreshed.accounts[0].positions[0].classification).toMatchObject({ correction, source: { cached: true } });
+    expect((await (await run(first, { key, correction: null })).json()).exposure.equity).toBe("200");
+    await database(configuration()!).query("update ontrac.instrument_classifications set retrieved_at=now()-interval '2 days', classification=jsonb_set(classification,'{fetched}',to_jsonb((now()-interval '2 days')::text))");
+    vi.mocked(fetch).mockRejectedValue(new Error("Offline"));
+    const offline = await (await run(first)).json();
+    expect(offline.accounts[0].positions[0].classification.source).toMatchObject({ cached: true, issue: expect.stringContaining("Refresh failed") });
+    expect(offline.exposure.coverage).toBe("100");
   });
 
   it("coordinates refresh, stops on an ambiguous failure, and revokes on disconnect", async () => {

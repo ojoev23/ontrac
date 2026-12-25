@@ -1,6 +1,6 @@
 # Ontrac milestones
 
-**M3 is blocked on live verification.** [Set up SnapTrade and Supabase](snaptrade-setup.md).
+**M4 is implemented and awaiting the connected-account check.** [Set up SnapTrade and Supabase](snaptrade-setup.md).
 
 [Specification](spec.md) · [Six decisions](decisions.md) · [Original build plan](https://chatgpt.com/space/page_2a4c8c571c54819183e45ed3a663ec50) · [Original specification](https://chatgpt.com/space/page_b864cea1d8248191b44ebb82e1fa0ec9)
 
@@ -9,8 +9,8 @@
 | M0 | Project docs and six approved decisions | **Accepted** |
 | M1 | Questionnaire and results preview | **Accepted** |
 | M2 | Allocation and comparison math | **Accepted** |
-| M3 | Live SnapTrade accounts and holdings | **In progress · Live verification** |
-| M4 | Sector coverage and corrections | Pending |
+| M3 | Live SnapTrade accounts and holdings | **Accepted** |
+| M4 | Sector coverage and corrections | **In progress · Connected-account check** |
 | M5 | Saved analyses | Pending |
 | M6 | Deployed app and reviewer access | Pending |
 
@@ -48,13 +48,16 @@ Review milestones in order. Mark **Accepted** after explicit approval. Record bl
 - [ ] Rerun the connected account after the ETF fix and confirm holdings plus cash match the reported total within tolerance.
 - [ ] Verify live cancellation, consent scopes, token refresh and revocation.
 - [ ] Compare holdings, cash and per-account USD totals against a connected test brokerage. Confirm dates, disabled/cached data, cash-equivalent reporting and any fund values the API can verify. Repeat account isolation with two real Personal users.
-- [ ] Mark M3 ready only after the live checks pass.
+- [x] User accepted M3 and authorized M4.
 
 ### M4. Sector coverage
 
-- [ ] Verify a stock, diversified ETF and mixed fund against sources. Check unknown and ambiguous matches. Send only public identifiers.
-- [ ] Check precise VTI/VXUS denominators, the 70/30 blend, unknown shares, dates, attribution, S0 and outage behavior. Run the [hand checks](spec.md#hand-checks).
-- [ ] Correct a holding, refresh and reset. Document actual coverage gaps.
+- [x] Checked live TickerInside data using public identifiers and synthetic amounts. AAPL maps to Technology. VOO contributed $396.98 to Technology per $1,000. AOR supplied no verified asset split and stayed Unknown. BND mapped to bonds. [AAPL](https://tickerinside.com/stock/aapl/) · [VOO](https://tickerinside.com/etf/voo/) · [AOR](https://tickerinside.com/api/v1/fund/aor.json) · [BND](https://tickerinside.com/api/v1/fund/bnd.json)
+- [x] Verified the 70/30 benchmark with VTI dated 2026-09-30 and VXUS dated 2026-10-31. The blend was 92.36% classified by sector with 7.64% Unknown. QQQM was dated 2026-08-31 and triggers the 90-day flag. [VTI](https://tickerinside.com/etf/vti/) · [VXUS](https://tickerinside.com/etf/vxus/) · [QQQM](https://tickerinside.com/etf/qqqm/)
+- [x] **76 tests passed** with disposable PostgreSQL. Covered the hand checks, ambiguous instrument matches, public-only requests, outage fallback, cash-only targets, corrections through refresh, reset, and isolation between users. Type check and production build passed.
+- [x] **7 Chrome tests passed** on the M4 candidate. The connected-account fixture covered editing a mixed fund, updating the sector comparison and resetting to the imported classification.
+- [x] Applied [the M4 migration](../db/migrations/002_classifications.sql) in Supabase. Verified both tables, app permissions, and row-level security. A rolled-back test confirmed the app can insert and update the cache. Without an owner set, no corrections were visible.
+- [ ] Compare a connected account in the signed-in browser. Record portfolio coverage and any missing or ambiguous holding, then verify a correction survives refresh and reset restores the import.
 
 ### M5. Saved analyses
 

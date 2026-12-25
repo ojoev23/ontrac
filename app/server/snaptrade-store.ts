@@ -178,8 +178,8 @@ export async function readDraft(config: Config, owner: Owner, id: string, revisi
   return storedDraft(result.rows[0]);
 }
 
-export async function saveSelection(config: Config, owner: Owner, id: string, revision: number, accountIds: string[], tokenVersion: string) {
-  const result = await database(config).query<DraftRow>(
+export async function saveSelection(db: PoolClient, owner: Owner, id: string, revision: number, accountIds: string[], tokenVersion: string) {
+  const result = await db.query<DraftRow>(
     `update ontrac.goal_drafts d set selected_account_ids = $4, revision = revision + 1, updated_at = now()
      where d.user_id = $1 and d.id = $2 and d.revision = $3
        and exists (select 1 from ontrac.sessions s where s.user_id = d.user_id and digest = $5 and expires_at > now())

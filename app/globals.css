@@ -320,6 +320,23 @@ li[data-state="done"] .step-number { background: #e6efe3; border-color: #e6efe3;
 .account-evidence { border-top: 1px solid var(--line); padding: 10px 0; font-size: .88rem; }
 .account-evidence summary { cursor: pointer; font-weight: 650; }
 .account-evidence li { margin-top: 6px; }
+.sector-panel a, .source-line a { text-decoration: underline; color: var(--green-dark); }
+.sector-table small, .source-line { display: block; font-weight: 450; font-size: .77rem; color: var(--muted); }
+.source-line { margin-top: 6px; }
+.sector-table { margin: 10px 0 14px; }
+.sector-table th { overflow-wrap: anywhere; }
+.classification { padding: 6px 0 9px; border-bottom: 1px solid var(--line); }
+.classification .text-button { margin: 4px 10px 0 0; }
+.classification-editor { background: var(--tint); padding: 12px; margin: 8px 0; border-radius: 8px; }
+.split-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(135px, 100%), 1fr)); gap: 8px; margin: 10px 0; }
+.split-fields label { font-size: .8rem; font-weight: 600; }
+.split-fields input { display: block; width: 100%; background: white; border: 1px solid var(--line-strong); padding: 8px; border-radius: 6px; }
+@media (max-width: 520px) {
+  .sector-table { font-size: .77rem; }
+  .sector-table :is(th, td) { padding-inline: 3px; }
+  .sector-table .gap { padding-inline: 3px; }
+  .sector-table small { font-size: .69rem; }
+}
 button:disabled { cursor: default; opacity: .6; }
 
 .loading { color: var(--muted); }

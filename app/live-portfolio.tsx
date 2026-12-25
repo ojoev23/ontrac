@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { AllocationResult } from "./allocation";
 import { localDate, type Draft, type QuestionStep } from "./questionnaire-model";
 import { ResultsPreview } from "./results-preview";
+import type { Change } from "./exposure";
 import { snaptradeRequest, SnapTradeRequestError } from "./snaptrade-client";
 import type { AccountView, PortfolioView, SessionView, StoredDraft } from "./snaptrade-contract";
 
@@ -23,6 +24,7 @@ export function LivePortfolio({ session, draft, allocation, edit, updateSession,
   const [accounts, setAccounts] = useState<AccountView[] | null>(null);
   const [selected, setSelected] = useState<string[]>(session.draft?.selectedAccountIds ?? []);
   const [portfolio, setPortfolio] = useState<PortfolioView | null>(null);
+  const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(callbackNotice ? signInMessage[callbackNotice] : null);
 
@@ -76,16 +78,18 @@ export function LivePortfolio({ session, draft, allocation, edit, updateSession,
     });
   }
 
-  function compare() {
+  function compare(change?: Change) {
     const saved = session.draft;
     if (!saved || selected.length === 0) return;
-    return run("Loading selected holdings and cash…", async () => {
-      setPortfolio(null);
+    return run(change ? "Updating comparison…" : "Loading selected holdings and cash…", async () => {
+      setNotice("");
+      if (!change) setPortfolio(null);
       const next = await snaptradeRequest<PortfolioView>({
-        action: "compare", draftId: saved.id, revision: saved.revision, accountIds: selected, analysisDate: localDate(),
+        action: "compare", draftId: saved.id, revision: saved.revision, accountIds: selected, analysisDate: localDate(), change,
       });
       updateSession({ status: "connected", draft: next.draft });
       setPortfolio(next);
+      if (change) setNotice(change.correction ? "Correction saved. Comparison updated." : "Imported classification restored.");
     });
   }
 
@@ -153,14 +157,17 @@ export function LivePortfolio({ session, draft, allocation, edit, updateSession,
         {error && <p className="field-error" role="alert">{error}</p>}
         {busy && <p className="field-hint" role="status">{busy}</p>}
         <div className="portfolio-actions">
-          <button type="button" className="primary-button" onClick={compare} disabled={!!busy || !accounts || selected.length === 0}>
+          <button type="button" className="primary-button" onClick={() => compare()} disabled={!!busy || !accounts || selected.length === 0}>
             {allocation.status === "selected" ? "Compare selected accounts" : "Show selected holdings"}
           </button>
           <button type="button" className="back-button" onClick={refresh} disabled={!!busy}>Refresh accounts</button>
           <a className="text-button" href="https://dashboard.snaptrade.com/" target="_blank" rel="noreferrer">Manage in SnapTrade ↗</a>
         </div>
       </section>
-      {portfolio && <ResultsPreview allocation={allocation} edit={edit} portfolio={portfolio} />}
+      {portfolio && <fieldset disabled={!!busy} className="panel-content">
+        {notice && <p role="status">{notice}</p>}
+        <ResultsPreview allocation={allocation} edit={edit} portfolio={portfolio} saveClassification={compare} />
+      </fieldset>}
       <div className="portfolio-actions">
         <button type="button" className="text-button" onClick={disconnect} disabled={!!busy}>Disconnect SnapTrade</button>
         <button type="button" className="text-button" onClick={signOut} disabled={!!busy}>Sign out</button>

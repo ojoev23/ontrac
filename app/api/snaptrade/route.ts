@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { draftSchema } from "../../questionnaire-model";
+import { changeSchema } from "../../exposure";
 import { configuration, Problem } from "../../server/config";
 import { refreshAccounts, selectedPortfolio } from "../../server/portfolio";
 import { randomSecret } from "../../server/secret-storage";
@@ -17,6 +18,7 @@ const actionSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("save"), ...draftKey, draft: draftSchema }),
   z.object({
     action: z.literal("compare"), ...draftKey,
+    change: changeSchema.optional(),
     accountIds: z.array(z.uuid()).min(1), analysisDate: z.iso.date(),
   }),
   z.object({ action: z.literal("disconnect") }),

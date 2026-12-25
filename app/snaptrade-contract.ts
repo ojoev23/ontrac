@@ -1,4 +1,5 @@
 import type { AssetComparison } from "./asset-comparison";
+import type { ClassificationView, ExposureView } from "./exposure";
 import type { Draft } from "./questionnaire-model";
 
 export type StoredDraft = { id: string; revision: number; draft: Draft; selectedAccountIds: string[] };
@@ -17,6 +18,7 @@ export type AccountView = {
 };
 
 export type PositionView = {
+  classification?: ClassificationView;
   label: string;
   kind: string;
   usdValue: string | null;
@@ -39,6 +41,8 @@ export type AccountTotals = {
 };
 
 export type PortfolioView = {
+  exposure: ExposureView | null;
+  correctionsAvailable: boolean;
   comparison: AssetComparison;
   accounts: AccountTotals[];
   fetchedAt: string;

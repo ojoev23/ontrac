@@ -4,6 +4,8 @@ import type { ConnectionAccount, AccountBalancesV2Response, AllAccountPositionsR
 import { selectAllocation } from "../allocation";
 import { compareAssets, type Asset, type ValuedHolding } from "../asset-comparison";
 import { isCalendarDate } from "../questionnaire-model";
+import { benchmarks, identify, loadSources, type Identity } from "./tickerinside";
+import { corrected, sectorComparison, single, splitHolding, taxonomy, type Change, type Correction, type ExposureInput } from "../exposure";
 import type { AccountTotals, AccountView, PortfolioView, PositionView } from "../snaptrade-contract";
 import { database, Problem, transaction, type Config } from "./config";
 import { readClient, upstreamStatus, type ReadClient } from "./snaptrade";
@@ -12,7 +14,7 @@ import { getAccess, readDraft, saveSelection, type Owner } from "./snaptrade-sto
 const Money = Decimal.clone({ precision: 60 });
 type AccountMetadata = Omit<AccountView, "id"> & { holdingsUnavailable: boolean };
 type AccountRow = { id: string; provider_account_id: string; metadata: AccountMetadata };
-type NormalizedPosition = ValuedHolding & { details: PositionView };
+type NormalizedPosition = ValuedHolding & { details: PositionView; identity?: Identity | null };
 type AccountSnapshot = { totals: AccountTotals; holdings: NormalizedPosition[] };
 
 function decimal(value: unknown) {
@@ -95,6 +97,7 @@ export function normalizeSnapshot(account: AccountRow, positions: AllAccountPosi
       : null;
     return {
       id, asset, usdValue: value, unsupported,
+      identity: value === null ? null : identify(instrument),
       details: {
         label, kind, usdValue: value, method: value === null ? "unavailable" : "shares_times_price",
         reason: value !== null ? null : unsupported ? "Unsupported position"
@@ -217,6 +220,7 @@ export async function ownedAccounts(config: Config, owner: Owner, ids: string[])
 
 export async function selectedPortfolio(config: Config, owner: Owner, input: {
   draftId: string; revision: number; accountIds: string[]; analysisDate: string;
+  change?: Change;
 }): Promise<PortfolioView> {
   if (!isCalendarDate(input.analysisDate)) throw new Problem(400, "Use a valid analysis date.");
   const draft = await readDraft(config, owner, input.draftId, input.revision);
@@ -240,10 +244,75 @@ export async function selectedPortfolio(config: Config, owner: Owner, input: {
   const reportedUsd = totals.every((account) => account.reportedUsd !== null)
     ? totals.reduce((total, account) => total.plus(account.reportedUsd!), new Money(0)).toFixed()
     : null;
-  return {
-    comparison: compareAssets(snapshot.data.flatMap((item) => item.holdings), weights, reportedUsd,
-      totals.some((account) => account.outOfBalance)),
-    accounts: totals, fetchedAt: new Date().toISOString(),
-    draft: await saveSelection(config, owner, input.draftId, input.revision, input.accountIds, snapshot.version),
-  };
+  const holdings = snapshot.data.flatMap(item => item.holdings);
+  const identities = holdings.flatMap(item => item.identity ? [item.identity] : []);
+  const keys = identities.flatMap(id => id.key ? [id.key] : []);
+  if (input.change && !keys.includes(input.change.key)) {
+    throw new Problem(409, "This holding changed. Refresh the comparison before editing.");
+  }
+  const useBenchmark = !!weights?.stocks;
+  const { installed, lookup } = await loadSources(config, useBenchmark ? [...benchmarks, ...identities] : identities);
+  if (!installed && input.change) throw new Problem(503, "Apply the M4 database migration to save corrections.");
+  return transaction(config, async db => {
+    const saved = await saveSelection(db, owner, input.draftId, input.revision, input.accountIds, snapshot.version);
+    const overrides = installed ? await classifications(db, owner, keys, input.change) : new Map<string, Correction>();
+    const equity: ExposureInput[] = [];
+    const sources = new Map<string, ReturnType<typeof lookup>["source"]>();
+    const parts = holdings.flatMap((holding): ValuedHolding[] => {
+      const id = holding.identity;
+      if (holding.usdValue === null) return [holding];
+      if (!id) {
+        if (holding.asset === "stocks") equity.push({
+          usdValue: holding.usdValue, classification: { assets: single("stocks"), whole: {} },
+        });
+        return [holding];
+      }
+      const imported = lookup(id);
+      const correction = id.key ? overrides.get(id.key) ?? null : null;
+      const classification = correction ? corrected(correction) : imported.split;
+      if (!correction && imported.reason !== "Instrument match unverified") {
+        sources.set(imported.source.url, imported.source);
+      }
+      holding.details.classification = {
+        key: installed ? id.key : null, assets: classification.assets, correction, source: imported.source, reason: imported.reason,
+      };
+      equity.push({ usdValue: holding.usdValue, classification });
+      return splitHolding(holding, classification.assets);
+    });
+    const comparison = compareAssets(parts, weights, reportedUsd, totals.some(account => account.outOfBalance));
+    const [vti, vxus] = useBenchmark ? benchmarks.map(lookup) : [];
+    const benchmark = vti && vxus ? { vti: vti.split, vxus: vxus.split } : null;
+    const exposure = comparison.rows.length ? {
+      ...sectorComparison(equity, benchmark),
+      portfolio: [...sources.values()].sort((a, b) => a.ticker.localeCompare(b.ticker)),
+      benchmark: benchmark ? [vti.source, vxus.source] : [],
+    } : null;
+    if (exposure && comparison.status === "ready" &&
+      ((exposure.coverage !== null && exposure.coverage !== "100") || (useBenchmark && exposure.benchmarkCoverage !== "100"))) {
+      comparison.warnings.push("partial");
+      comparison.status = "partial";
+    }
+    return { comparison, exposure, correctionsAvailable: installed, accounts: totals, fetchedAt: new Date().toISOString(), draft: saved };
+  });
+}
+
+async function classifications(db: import("pg").PoolClient, owner: Owner, keys: string[], change?: Change) {
+  await db.query("select set_config('ontrac.owner', $1, true)", [owner.userId]);
+  if (change?.correction) {
+    await db.query(
+      `insert into ontrac.classification_overrides
+         (user_id,instrument_key,taxonomy_id,asset_fractions,equity_sector_fractions) values ($1,$2,$3,$4,$5)
+       on conflict (user_id,instrument_key) do update set asset_fractions=excluded.asset_fractions,
+         equity_sector_fractions=excluded.equity_sector_fractions,taxonomy_id=excluded.taxonomy_id,
+         revision=ontrac.classification_overrides.revision+1,updated_at=now()`,
+      [owner.userId, change.key, taxonomy, change.correction.assets, change.correction.sectors]);
+  } else if (change) {
+    await db.query("delete from ontrac.classification_overrides where user_id=$1 and instrument_key=$2",
+      [owner.userId, change.key]);
+  }
+  const result = await db.query<Correction & { instrument_key: string }>(
+    `select instrument_key,asset_fractions as assets,equity_sector_fractions as sectors
+     from ontrac.classification_overrides where user_id=$1 and instrument_key=any($2::text[]) and taxonomy_id=$3`,
+    [owner.userId, keys, taxonomy]);
+  return new Map(result.rows.map(row => [row.instrument_key, { assets: row.assets, sectors: row.sectors }]));
 }
