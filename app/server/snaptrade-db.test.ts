@@ -5,7 +5,7 @@ import { GET, POST } from "../api/snaptrade/route";
 import { GET as callback } from "../oauth/snaptrade/callback/route";
 import { restoreDraft } from "../questionnaire-model";
 import { single } from "../exposure";
-import { configuration, database } from "./config";
+import { configuration, database, transaction } from "./config";
 import { findSession, getAccess, sessionCookie, cookieDigest } from "./snaptrade-store";
 
 vi.mock("server-only", () => ({}));
@@ -32,6 +32,7 @@ vi.mock("./snaptrade", async (importOriginal) => {
 const databaseUrl = process.env.ONTRAC_TEST_DATABASE_URL;
 const origin = "http://localhost:3000";
 const unique = randomUUID();
+let fixturePrice = 100;
 const draft = structuredClone(restoreDraft());
 draft.step = "preview";
 Object.assign(draft.answers, {
@@ -126,13 +127,14 @@ describe.skipIf(!databaseUrl)("SnapTrade handlers with private PostgreSQL and pr
           getAllAccountPositions: async ({ accountId }: { accountId: string }) => {
             if (!own.includes(accountId)) throw new Error("Unexpected account requested.");
             return { data: { results: accountId === "A-two" ? [] : [{
-              instrument: { kind: "stock", symbol: "TEST", exchange: "XNAS", id: "test-id" }, currency: "USD", price: "100", units: "2",
+              instrument: { kind: "stock", symbol: "TEST", exchange: "XNAS", id: "test-id" },
+              currency: "USD", price: String(fixturePrice), units: "2",
             }], data_freshness: {} } };
           },
           getAccountBalancesV2: async ({ accountId }: { accountId: string }) => {
             if (!own.includes(accountId)) throw new Error("Unexpected account requested.");
             const cash = accountId === "A-two" ? "80" : "20";
-            const total = accountId === "A-two" ? "80" : "220";
+            const total = accountId === "A-two" ? "80" : String(fixturePrice * 2 + 20);
             return { data: { account_id: accountId, cash: [{ currency: "USD", amount: cash }],
               net_value: { currency: "USD", amount: total }, data_freshness: {}, margin: null } };
           },
@@ -216,10 +218,100 @@ describe.skipIf(!databaseUrl)("SnapTrade handlers with private PostgreSQL and pr
     expect(refreshed.accounts[0].positions[0].classification).toMatchObject({ correction, source: { cached: true } });
     expect((await (await run(first, { key, correction: null })).json()).exposure.equity).toBe("200");
     await database(configuration()!).query("update ontrac.instrument_classifications set retrieved_at=now()-interval '2 days', classification=jsonb_set(classification,'{fetched}',to_jsonb((now()-interval '2 days')::text))");
-    vi.mocked(fetch).mockRejectedValue(new Error("Offline"));
-    const offline = await (await run(first)).json();
-    expect(offline.accounts[0].positions[0].classification.source).toMatchObject({ cached: true, issue: expect.stringContaining("Refresh failed") });
-    expect(offline.exposure.coverage).toBe("100");
+    await vi.mocked(fetch).withImplementation(async () => { throw new Error("Offline"); }, async () => {
+      const offline = await (await run(first)).json();
+      expect(offline.accounts[0].positions[0].classification.source).toMatchObject({ cached: true, issue: expect.stringContaining("Refresh failed") });
+      expect(offline.exposure.coverage).toBe("100");
+    });
+  });
+
+  it("keeps saved results frozen across edits, new goals, refresh and reset, with owner-only access", async () => {
+    const a = await authorize("owner-history");
+    const b = await authorize("owner-other-history");
+    const own = (action: Record<string, unknown>) => POST(request(action, a.cookie));
+    const draftKey = (draft: { id: string; revision: number }) => ({ draftId: draft.id, revision: draft.revision });
+    const save = (draft: { id: string; revision: number }, title: string, requestId = randomUUID()) =>
+      own({ action: "save-analysis", ...draftKey(draft), title, requestId });
+    const { accounts } = await (await own({ action: "accounts" })).json();
+    const compare = async (draft: { id: string; revision: number }, change?: unknown, date = "2026-12-19") => {
+      const response = await own({ action: "compare", ...draftKey(draft), accountIds: [accounts[0].id], analysisDate: date, change });
+      expect(response.status).toBe(200);
+      return response.json();
+    };
+    expect((await save(a.view.draft, "No comparison yet")).status).toBe(409);
+    expect((await own({ action: "save-analysis", ...draftKey(a.view.draft), title: " ", requestId: randomUUID() })).status).toBe(400);
+    const first = await compare(a.view.draft);
+    const key = first.accounts[0].positions[0].classification.key;
+    const correction = { assets: single("stocks"), sectors: { health_care: "1" } };
+    const corrected = await compare(first.draft, { key, correction });
+    expect((await save(first.draft, "Stale comparison")).status).toBe(409);
+    const requestId = randomUUID();
+    const saved = await (await save(corrected.draft, "Original plan", requestId)).json();
+    expect((await (await save(corrected.draft, "Original plan", requestId)).json()).id).toBe(saved.id);
+    const open = { action: "open-analysis", id: saved.id };
+    const original = await (await own(open)).json();
+    expect(original).toMatchObject({
+      title: "Original plan", analysisDate: "2026-12-19", reference: { model_id: "S50", version: "allocation-v1.0" },
+      portfolio: { comparison: { totalUsd: "220" }, accounts: [{ positions: [{ classification: { correction } }, {}] }] },
+    });
+    expect((await POST(request(open, b.cookie))).status).toBe(404);
+    expect((await POST(request(open))).status).toBe(401);
+    expect((await POST(request({ action: "delete-analysis", id: saved.id }, b.cookie))).status).toBe(404);
+    expect((await POST(request({ action: "new-draft", ...draftKey(b.view.draft), from: saved.id }, b.cookie))).status).toBe(404);
+    expect((await (await POST(request({ action: "list-analyses" }, b.cookie))).json()).items).toEqual([]);
+    const db = database(configuration()!);
+    expect((await db.query("select count(*)::int as visible, has_table_privilege('ontrac.saved_analyses','update') as mutable from ontrac.saved_analyses")).rows[0])
+      .toEqual({ visible: 0, mutable: false });
+    const owner = await findSession(configuration()!, cookieDigest(a.cookie.slice(sessionCookie.length + 1)));
+    const frozen = await transaction(configuration()!, async client => {
+      await client.query("select set_config('ontrac.owner', $1, true)", [owner!.userId]);
+      return (await client.query("select snapshot from ontrac.saved_analyses where id=$1", [saved.id])).rows[0].snapshot;
+    });
+    expect(frozen).toMatchObject({
+      schemaVersion: 1, calculationVersion: "comparison-v1",
+      selectedAccounts: [{ id: accounts[0].id }],
+      holdings: [{ accountId: accounts[0].id, rows: [{
+        ticker: "TEST", currency: "USD", quantity: "2", price: "100", usdValue: "200",
+        method: "shares_times_price", effectiveClassification: { whole: { health_care: "1" } }, correction,
+      }, { amount: "20", method: "cash" }] }],
+      benchmark: {
+        weights: { technology: "50" }, unknown: "50", coverage: "50",
+        components: [{ weight: "0.7", source: { ticker: "VTI", asOf: "2026-09-30" } },
+          { weight: "0.3", source: { ticker: "VXUS", asOf: "2026-09-30" } }],
+      },
+    });
+    expect(JSON.stringify(frozen)).not.toMatch(/access-owner|refresh-owner|fixture-server-secret/);
+    const { draft: copy } = await (await own({ action: "new-draft", ...draftKey(corrected.draft), from: saved.id })).json();
+    expect(copy.id).not.toBe(corrected.draft.id);
+    expect(copy.draft.answers).toEqual(original.answers);
+    expect(copy.selectedAccountIds).toEqual([accounts[0].id]);
+    const { draft: edited } = await (await own({ action: "save", ...draftKey(copy), draft: {
+      ...copy.draft, answers: { ...copy.draft.answers, target_date: "2028-12-19" },
+    } })).json();
+    fixturePrice = 170;
+    let second;
+    try {
+      const current = await compare(edited, { key, correction: null }, "2026-12-20");
+      expect(current.reference.model_id).toBe("S0");
+      expect(current.comparison.totalUsd).toBe("360");
+      expect(current.accounts[0].positions[0].classification.correction).toBeNull();
+      second = await (await save(current.draft, "Shorter timeline")).json();
+      const fresh = await (await own({ action: "new-draft", ...draftKey(current.draft) })).json();
+      expect(fresh.draft).toMatchObject({ draft: { step: "goal", answers: { goal_type: null } }, selectedAccountIds: [] });
+      expect(fresh.draft.id).not.toBe(current.draft.id);
+    } finally { fixturePrice = 100; }
+    const reads = provider.read.mock.calls.length;
+    const lookups = vi.mocked(fetch).mock.calls.length;
+    expect(await (await own(open)).json()).toEqual(original);
+    expect(provider.read.mock.calls.length).toBe(reads);
+    expect(vi.mocked(fetch).mock.calls.length).toBe(lookups);
+    const list = await (await own({ action: "list-analyses" })).json();
+    expect(list.items.map((item: { id: string }) => item.id)).toEqual([second.id, saved.id]);
+    expect((await own({ action: "disconnect" })).status).toBe(200);
+    expect(await (await own(open)).json()).toEqual(original);
+    expect((await own({ action: "delete-analysis", id: second.id })).status).toBe(200);
+    expect((await own({ action: "open-analysis", id: second.id })).status).toBe(404);
+    expect(await (await own(open)).json()).toEqual(original);
   });
 
   it("coordinates refresh, stops on an ambiguous failure, and revokes on disconnect", async () => {

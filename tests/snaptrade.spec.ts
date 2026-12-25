@@ -1,8 +1,9 @@
 import { expect, test } from "@playwright/test";
-import { compareAssets } from "../app/asset-comparison";
+import { compareAssets, type ValuedHolding } from "../app/asset-comparison";
 import { restoreDraft } from "../app/questionnaire-model";
 import { corrected, sectorComparison, single, splitHolding, type Correction } from "../app/exposure";
-import type { AccountView, PortfolioView, SessionView } from "../app/snaptrade-contract";
+import { selectAllocation } from "../app/allocation";
+import type { AccountView, PortfolioView, SavedView, SessionView } from "../app/snaptrade-contract";
 
 test("select accounts, retry a failed fetch, and disconnect without losing the draft", async ({ page }) => {
   const draft = structuredClone(restoreDraft());
@@ -42,7 +43,7 @@ test("select accounts, retry a failed fetch, and disconnect without losing the d
     const chosen = accounts.filter((account) => action.accountIds.includes(account.id));
     if (action.change) correction = action.change.correction;
     const classification = correction ? corrected(correction) : { assets: single("unknown"), whole: {} };
-    const selected = chosen.map((account) => ({
+    const selected = chosen.map((account): ValuedHolding & { usdValue: string } => ({
       id: account.id, asset: account.id === "main" ? "unknown" as const : "cash" as const,
       usdValue: account.id === "main" ? "200" : "80",
     }));
@@ -50,7 +51,7 @@ test("select accounts, retry a failed fetch, and disconnect without losing the d
       correctionsAvailable: true,
       exposure: { ...sectorComparison(chosen.some(a => a.id === "main") ? [{ usdValue: "200", classification }] : [], null),
         portfolio: [], benchmark: [] },
-      comparison: compareAssets(selected.flatMap(item => item.id === "main" ? splitHolding(item, classification.assets) : [item]),
+      comparison: compareAssets(selected.flatMap<ValuedHolding>(item => item.id === "main" ? splitHolding(item, classification.assets) : [item]),
         { stocks: 50, bonds: 40, cash: 10, usStocks: 35, nonUsStocks: 15 }),
       accounts: chosen.map((account, i) => ({
         id: account.id, name: account.name, reportedUsd: selected[i].usdValue,
@@ -99,4 +100,80 @@ test("select accounts, retry a failed fetch, and disconnect without losing the d
   await expect(page.getByRole("button", { name: "Reconnect SnapTrade" })).toBeVisible();
   await page.getByRole("button", { name: "Back to review" }).click();
   await expect(page.getByText("My M3 goal", { exact: true })).toBeVisible();
+});
+
+test("save, reopen and edit a copy, then start a blank goal", async ({ page }) => {
+  const draft = structuredClone(restoreDraft());
+  draft.step = "preview";
+  Object.assign(draft.answers, {
+    goal_type: "retirement", goal_name: "My plan", withdrawal_started: true, separate_expense: "no",
+    willingness: "moderate", loss_capacity: "manageable", reserve: "enough", forced_sale_risk: "no",
+  });
+  const reference = selectAllocation(draft.answers, "2026-12-19");
+  if (reference.status !== "selected") throw Error("Invalid fixture");
+  let current = { id: "draft-before", draft, revision: 1, selectedAccountIds: ["brokerage"] };
+  const account: AccountView = {
+    id: "brokerage", name: "Test brokerage", institution: "Test", type: "Individual",
+    currency: "USD", connection: "active", updatedAt: null,
+  };
+  const portfolio = {
+    comparison: compareAssets([{ id: "stock", asset: "stocks", usdValue: "220" }], reference.weights),
+    exposure: { ...sectorComparison([{ usdValue: "220", classification: { assets: single("stocks"), whole: { technology: "1" } } }], null),
+      portfolio: [], benchmark: [] },
+    accounts: [], fetchedAt: "2026-12-19T12:00:00Z", correctionsAvailable: true,
+  };
+  let saved: SavedView | null = null;
+  let compareCalls = 0;
+  await page.route("**/api/snaptrade", async route => {
+    const req = route.request();
+    if (req.method() === "GET") return route.fulfill({ json: { status: "connected", draft: current } });
+    const input = req.postDataJSON();
+    switch (input.action) {
+      case "accounts": return route.fulfill({ json: { accounts: [account] } });
+      case "compare":
+        compareCalls += 1;
+        current = { ...current, revision: current.revision + 1 };
+        return route.fulfill({ json: { ...portfolio, reference, draft: current } });
+      case "save-analysis":
+        expect(input.title).toBe("December copy");
+        expect(input.revision).toBe(current.revision);
+        saved = {
+          id: "snapshot", title: input.title, analysisDate: reference.analysisDate, savedAt: "2026-12-19T12:01:00Z",
+          reference, portfolio, answers: draft.answers, assumptions: [],
+        };
+        return route.fulfill({ json: saved });
+      case "list-analyses": return route.fulfill({ json: { items: saved ? [saved] : [], next: null } });
+      case "open-analysis": return route.fulfill({ json: saved });
+      case "new-draft":
+        current = {
+          id: input.from ? "draft-fork" : "draft-new", revision: 1,
+          draft: input.from ? { ...draft, step: "review" } : restoreDraft(),
+          selectedAccountIds: input.from ? ["brokerage"] : [],
+        };
+        return route.fulfill({ json: { draft: current } });
+      default: throw Error("Unexpected action " + input.action);
+    }
+  });
+
+  await page.goto("/");
+  await page.getByRole("button", { name: "Compare selected accounts" }).click();
+  await page.getByLabel("Analysis name").fill("December copy");
+  await page.getByRole("button", { name: "Save analysis", exact: true }).click();
+  await expect(page.getByText("Saved “December copy”", { exact: false })).toBeVisible();
+  await page.getByRole("button", { name: "Saved analyses", exact: true }).click();
+  await page.getByRole("button", { name: "December copy", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "December copy" })).toBeVisible();
+  await expect.poll(() => page.getByRole("heading", { level: 2 }).allTextContents()).toEqual([
+    "Asset mix", "Stock sectors", "Why this reference?", "Account totals and holdings",
+  ]);
+  await expect(page.getByRole("region", { name: "December copy" })
+    .getByText("Calculated Dec 19, 2026", { exact: false })).toBeVisible();
+  expect(compareCalls).toBe(1);
+  await page.getByRole("button", { name: "Edit a copy" }).click();
+  await expect(page.getByRole("heading", { name: "Review your answers" })).toBeVisible();
+  await expect(page.getByText("My plan", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Start a new goal" }).click();
+  await expect(page.getByRole("heading", { name: "Start with your goal" })).toBeVisible();
+  await page.getByRole("button", { name: "Saved analyses", exact: true }).click();
+  await expect(page.getByRole("button", { name: "December copy", exact: true })).toBeVisible();
 });

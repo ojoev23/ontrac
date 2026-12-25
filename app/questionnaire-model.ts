@@ -122,6 +122,10 @@ const blankDraft: Draft = {
   },
 };
 
+export function newGoalDraft(): Draft {
+  return { ...blankDraft, answers: { ...blankDraft.answers } };
+}
+
 export function restoreDraft(): Draft {
   try {
     const raw = sessionStorage.getItem(storageKey);
@@ -132,7 +136,7 @@ export function restoreDraft(): Draft {
   } catch {
     // Storage can be disabled or contain an older draft.
   }
-  return blankDraft;
+  return newGoalDraft();
 }
 
 export function saveDraft(draft: Draft) {

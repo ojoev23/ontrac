@@ -1,12 +1,13 @@
 import "server-only";
 import Decimal from "decimal.js";
 import type { ConnectionAccount, AccountBalancesV2Response, AllAccountPositionsResponse, BrokerageAuthorization } from "snaptrade-typescript-sdk";
-import { selectAllocation } from "../allocation";
+import { allocationAssumptions, selectAllocation } from "../allocation";
 import { compareAssets, type Asset, type ValuedHolding } from "../asset-comparison";
 import { isCalendarDate } from "../questionnaire-model";
 import { benchmarks, identify, loadSources, type Identity } from "./tickerinside";
 import { corrected, sectorComparison, single, splitHolding, taxonomy, type Change, type Correction, type ExposureInput } from "../exposure";
-import type { AccountTotals, AccountView, PortfolioView, PositionView } from "../snaptrade-contract";
+import type { AccountTotals, AccountView, HoldingEvidence, PortfolioResults, PortfolioView, PositionView } from "../snaptrade-contract";
+import type { AnalysisSnapshot } from "./analyses";
 import { database, Problem, transaction, type Config } from "./config";
 import { readClient, upstreamStatus, type ReadClient } from "./snaptrade";
 import { getAccess, readDraft, saveSelection, type Owner } from "./snaptrade-store";
@@ -14,7 +15,8 @@ import { getAccess, readDraft, saveSelection, type Owner } from "./snaptrade-sto
 const Money = Decimal.clone({ precision: 60 });
 type AccountMetadata = Omit<AccountView, "id"> & { holdingsUnavailable: boolean };
 type AccountRow = { id: string; provider_account_id: string; metadata: AccountMetadata };
-type NormalizedPosition = ValuedHolding & { details: PositionView; identity?: Identity | null };
+type PositionInput = Pick<HoldingEvidence, "ticker" | "exchange" | "figi" | "brokerInstrumentId" | "currency" | "quantity" | "price" | "amount">;
+type NormalizedPosition = ValuedHolding & { details: PositionView; identity?: Identity | null; input?: Partial<PositionInput> };
 type AccountSnapshot = { totals: AccountTotals; holdings: NormalizedPosition[] };
 
 function decimal(value: unknown) {
@@ -86,8 +88,16 @@ export function normalizeSnapshot(account: AccountRow, positions: AllAccountPosi
     const confirmedCash = instrument?.kind === "cash" && brokerCash.some((balance) =>
       balance.currency === instrument.code && decimal(balance.amount) !== null);
     const counted = position.cash_equivalent === true || confirmedCash;
+    const instrumentId = instrument && "id" in instrument && typeof instrument.id === "string" ? instrument.id : null;
+    const identity = identify(instrument);
+    const input = {
+      ticker: symbol, brokerInstrumentId: instrumentId, exchange: identity?.exchange ?? null, figi: identity?.figi ?? null,
+      currency: position.currency ?? null, quantity: units ? position.units ?? null : null,
+      price: price ? position.price ?? null : null,
+    };
     if (counted) return {
       id, asset: "cash", usdValue: null, unsupported, cashEquivalentInBalance: true,
+      input,
       details: { label, kind, usdValue: null, method: "counted_in_cash", reason: null },
     };
     // A per-share price verifies the dollar value, even when the ETF's asset split is unknown.
@@ -97,7 +107,7 @@ export function normalizeSnapshot(account: AccountRow, positions: AllAccountPosi
       : null;
     return {
       id, asset, usdValue: value, unsupported,
-      identity: value === null ? null : identify(instrument),
+      identity: value === null ? null : identity, input,
       details: {
         label, kind, usdValue: value, method: value === null ? "unavailable" : "shares_times_price",
         reason: value !== null ? null : unsupported ? "Unsupported position"
@@ -121,10 +131,12 @@ export function normalizeSnapshot(account: AccountRow, positions: AllAccountPosi
     const id = account.id + ":cash:" + balance.currency;
     if (value === null && !amount?.isZero()) {
       cashComplete = false;
-      holdings.push({ ...missingPosition(id, balance.currency + " cash", "cash", "USD cash valuation unavailable"), unsupported: amount?.lt(0) });
+      holdings.push({ ...missingPosition(id, balance.currency + " cash", "cash", "USD cash valuation unavailable"),
+        unsupported: amount?.lt(0), input: { currency: balance.currency, amount: amount ? balance.amount : null } });
     } else if (value !== null) {
       holdings.push({
         id, asset: "cash", usdValue: value, unsupported: amount?.lt(0),
+        input: { currency: balance.currency, amount: balance.amount },
         details: { label: "USD cash", kind: "cash", usdValue: value, method: "cash", reason: null },
       });
       cash = cash.plus(value);
@@ -257,6 +269,8 @@ export async function selectedPortfolio(config: Config, owner: Owner, input: {
     const saved = await saveSelection(db, owner, input.draftId, input.revision, input.accountIds, snapshot.version);
     const overrides = installed ? await classifications(db, owner, keys, input.change) : new Map<string, Correction>();
     const equity: ExposureInput[] = [];
+    const classificationEvidence = new Map<string, Pick<HoldingEvidence,
+      "effectiveClassification" | "importedClassification" | "correction" | "source">>();
     const sources = new Map<string, ReturnType<typeof lookup>["source"]>();
     const parts = holdings.flatMap((holding): ValuedHolding[] => {
       const id = holding.identity;
@@ -270,6 +284,9 @@ export async function selectedPortfolio(config: Config, owner: Owner, input: {
       const imported = lookup(id);
       const correction = id.key ? overrides.get(id.key) ?? null : null;
       const classification = correction ? corrected(correction) : imported.split;
+      classificationEvidence.set(holding.id, {
+        effectiveClassification: classification, importedClassification: imported.split, correction, source: imported.source,
+      });
       if (!correction && imported.reason !== "Instrument match unverified") {
         sources.set(imported.source.url, imported.source);
       }
@@ -282,8 +299,9 @@ export async function selectedPortfolio(config: Config, owner: Owner, input: {
     const comparison = compareAssets(parts, weights, reportedUsd, totals.some(account => account.outOfBalance));
     const [vti, vxus] = useBenchmark ? benchmarks.map(lookup) : [];
     const benchmark = vti && vxus ? { vti: vti.split, vxus: vxus.split } : null;
+    const sectors = sectorComparison(comparison.rows.length ? equity : [], benchmark);
     const exposure = comparison.rows.length ? {
-      ...sectorComparison(equity, benchmark),
+      ...sectors,
       portfolio: [...sources.values()].sort((a, b) => a.ticker.localeCompare(b.ticker)),
       benchmark: benchmark ? [vti.source, vxus.source] : [],
     } : null;
@@ -292,7 +310,42 @@ export async function selectedPortfolio(config: Config, owner: Owner, input: {
       comparison.warnings.push("partial");
       comparison.status = "partial";
     }
-    return { comparison, exposure, correctionsAvailable: installed, accounts: totals, fetchedAt: new Date().toISOString(), draft: saved };
+    const portfolio: PortfolioResults = {
+      comparison, exposure, correctionsAvailable: installed, accounts: totals, fetchedAt: new Date().toISOString(),
+    };
+    const archive: AnalysisSnapshot = {
+      schemaVersion: 1, reference: allocation, questionnaireVersion: saved.draft.version, answers: saved.draft.answers,
+      calculationVersion: "comparison-v1", assumptions: allocationAssumptions, portfolio,
+      selectedAccounts: accounts.map(({ id, metadata }) => ({
+        id, name: metadata.name, institution: metadata.institution, type: metadata.type,
+        currency: metadata.currency, connection: metadata.connection, updatedAt: metadata.updatedAt,
+      })),
+      holdings: snapshot.data.map(({ totals, holdings }) => ({
+        accountId: totals.id,
+        rows: holdings.map(holding => ({
+          ticker: null, exchange: null, figi: null, brokerInstrumentId: null,
+          currency: null, quantity: null, price: null, amount: null, ...holding.input,
+          rowId: holding.id, kind: holding.details.kind, usdValue: holding.usdValue,
+          providerMarketValue: null, priceAsOf: null,
+          sourceAsOf: holding.details.method === "cash" || holding.input?.amount != null ? totals.balancesAsOf : totals.positionsAsOf,
+          method: holding.details.method, missingReason: holding.details.reason,
+          cashEquivalentInBalance: holding.cashEquivalentInBalance ?? false, unsupported: holding.unsupported ?? false,
+          effectiveClassification: holding.usdValue === null ? null : { assets: single(holding.asset), whole: {} },
+          importedClassification: null, correction: null, source: null, ...classificationEvidence.get(holding.id),
+        })),
+      })),
+      benchmark: vti && vxus ? {
+        version: "vti-vxus-70-30-v1", taxonomy, license: "CC BY 4.0",
+        weights: sectors.benchmarkWeights, coverage: sectors.benchmarkCoverage, unknown: sectors.benchmarkUnknown,
+        components: [
+          { weight: "0.7", classification: vti.split, source: vti.source },
+          { weight: "0.3", classification: vxus.split, source: vxus.source },
+        ],
+      } : null,
+    };
+    await db.query("update ontrac.goal_drafts set latest_comparison=$4 where id=$1 and user_id=$2 and revision=$3",
+      [saved.id, owner.userId, saved.revision, archive]);
+    return { ...portfolio, reference: allocation, draft: saved };
   });
 }
 

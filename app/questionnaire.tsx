@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { selectAllocation } from "./allocation";
+import { selectAllocation, type AllocationResult } from "./allocation";
 import { GoalQuestions, ReviewAnswers, RiskQuestions, TimingQuestions } from "./questionnaire-steps";
 import { LivePortfolio } from "./live-portfolio";
 import {
@@ -9,8 +9,9 @@ import {
   type Answers, type Draft, type Errors, type Goal, type Step,
 } from "./questionnaire-model";
 import { ResultsPreview } from "./results-preview";
+import { SavedAnalyses } from "./saved-analyses";
 import { snaptradeRequest } from "./snaptrade-client";
-import type { SessionView, StoredDraft } from "./snaptrade-contract";
+import type { SavedView, SessionView, StoredDraft } from "./snaptrade-contract";
 
 const steps = ["goal", "timing", "risk", "review"] as const;
 
@@ -51,6 +52,9 @@ export function Questionnaire() {
   const [stored, setStored] = useState(true);
   const [attempted, setAttempted] = useState(false);
   const [pendingGoal, setPendingGoal] = useState<Goal | null>(null);
+  const [showHistory, setShowHistory] = useState(false);
+  const [priorReference, setPriorReference] = useState<AllocationResult | null>(null);
+  const [resultReference, setResultReference] = useState<AllocationResult | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const goalDialog = useRef<HTMLDialogElement>(null);
   const focusHeading = useRef(false);
@@ -92,7 +96,29 @@ export function Questionnaire() {
       window.scrollTo(0, 0);
       heading.current?.focus({ preventScroll: true });
     }
-  }, [step]);
+  }, [step, showHistory, session?.draft?.id]);
+
+  async function beginGoal(from?: SavedView) {
+    if (!session?.draft || saving) return;
+    setSaving(true);
+    setSaveError(null);
+    try {
+      const { draft: next } = await snaptradeRequest<{ draft: StoredDraft }>({
+        action: "new-draft", draftId: session.draft.id, revision: session.draft.revision, from: from?.id,
+      });
+      focusHeading.current = true;
+      setAttempted(false);
+      setPriorReference(from?.reference ?? null);
+      setResultReference(null);
+      setSession({ ...session, draft: next });
+      setDraft(next.draft);
+      setShowHistory(false);
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : "Could not start the draft.");
+    } finally {
+      setSaving(false);
+    }
+  }
 
   async function goTo(next: Step, editing = false) {
     if (!draft || saving) return;
@@ -113,6 +139,7 @@ export function Questionnaire() {
       }
     }
     focusHeading.current = true;
+    if (step === "preview" && resultReference) setPriorReference(resultReference);
     setAttempted(false);
     setDraft(updated);
   }
@@ -212,6 +239,20 @@ export function Questionnaire() {
           </p>
         </aside>
         <div className="main-column">
+          {session?.draft && <nav className="portfolio-actions history-nav" aria-label="Analyses">
+            <button type="button" className="back-button" disabled={saving} onClick={() => {
+              if (showHistory) focusHeading.current = true;
+              setSaveError(null);
+              setShowHistory(!showHistory);
+            }}>{showHistory ? "Current goal" : "Saved analyses"}</button>
+            <button type="button" className="back-button" disabled={saving} onClick={() => void beginGoal()}>Start a new goal</button>
+          </nav>}
+          {showHistory && <SavedAnalyses switching={saving} close={() => {
+            focusHeading.current = true;
+            setShowHistory(false);
+          }} fork={view => void beginGoal(view)} />}
+          {showHistory && saveError && <p className="field-error" role="alert">{saveError}</p>}
+          <div hidden={showHistory}>
           <div className="page-heading">
             <h1 tabIndex={-1} ref={heading}>{step === "preview" && session?.status !== "sample" ? "Portfolio check" : title}</h1>
             <p>{step === "preview" && session?.status !== "sample" ? "Use your selected SnapTrade accounts." : description}</p>
@@ -228,10 +269,11 @@ export function Questionnaire() {
                 {canShowPreview && allocation && session?.status === "sample"
                   && <ResultsPreview allocation={allocation} edit={(group) => void goTo(group, true)} />}
                 {canShowPreview && allocation && session && session.status !== "sample" && (
-                  <LivePortfolio session={session} draft={draft} allocation={allocation}
+                  <LivePortfolio key={session.draft?.id ?? "guest"} session={session} draft={draft} allocation={allocation}
+                    previousReference={priorReference} onCompared={setResultReference}
                     edit={(group) => void goTo(group, true)} updateSession={setSession} callbackNotice={callbackNotice} />
                 )}
-                {step === "preview" && setupError && <p className="field-error" role="alert">{setupError} Reload the page to retry.</p>}
+                {setupError && <p className="field-error" role="alert">{setupError} Reload the page to retry.</p>}
                 {step === "preview" && !canShowPreview && <p>Review your answers before opening the preview again.</p>}
                 {saveError && <p className="field-error" role="alert">{saveError}</p>}
               </fieldset>
@@ -247,6 +289,7 @@ export function Questionnaire() {
               </div>
             </form>
           ) : <p role="status" className="loading">Opening questionnaire…</p>}
+          </div>
         </div>
       </main>
 

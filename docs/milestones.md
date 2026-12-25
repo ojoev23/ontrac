@@ -1,6 +1,6 @@
 # Ontrac milestones
 
-**M4 is implemented and awaiting the connected-account check.** [Set up SnapTrade and Supabase](snaptrade-setup.md).
+**M5 is ready for review.** The M5 migration is installed on the development Supabase project.
 
 [Specification](spec.md) · [Six decisions](decisions.md) · [Original build plan](https://chatgpt.com/space/page_2a4c8c571c54819183e45ed3a663ec50) · [Original specification](https://chatgpt.com/space/page_b864cea1d8248191b44ebb82e1fa0ec9)
 
@@ -10,8 +10,8 @@
 | M1 | Questionnaire and results preview | **Accepted** |
 | M2 | Allocation and comparison math | **Accepted** |
 | M3 | Live SnapTrade accounts and holdings | **Accepted** |
-| M4 | Sector coverage and corrections | **In progress · Connected-account check** |
-| M5 | Saved analyses | Pending |
+| M4 | Sector coverage and corrections | **Accepted** |
+| M5 | Saved analyses | **Ready for review** |
 | M6 | Deployed app and reviewer access | Pending |
 
 Review milestones in order. Mark **Accepted** after explicit approval. Record blockers and evidence here. M1 and M2 can use internal test data.
@@ -58,11 +58,15 @@ Review milestones in order. Mark **Accepted** after explicit approval. Record bl
 - [x] **7 Chrome tests passed** on the M4 candidate. The connected-account fixture covered editing a mixed fund, updating the sector comparison and resetting to the imported classification.
 - [x] Applied [the M4 migration](../db/migrations/002_classifications.sql) in Supabase. Verified both tables, app permissions, and row-level security. A rolled-back test confirmed the app can insert and update the cache. Without an owner set, no corrections were visible.
 - [ ] Compare a connected account in the signed-in browser. Record portfolio coverage and any missing or ambiguous holding, then verify a correction survives refresh and reset restores the import.
+- [x] User reviewed and accepted M4.
 
 ### M5. Saved analyses
 
-- [ ] Save, edit, save again and reopen the first version after a refresh or correction. The original data and results should still be there.
-- [ ] Test separate goals, ownership and deletion. Review asset mix before sectors and explanations. Check account changes and recovery without losing work.
+- [x] **77 tests passed** on PostgreSQL 16 with provider fixtures. Verified immutable snapshots across answer edits, changed holdings, classification reset, and disconnect. Opening a snapshot made no provider calls. A second user could not list, open, edit a copy of, or delete someone else’s analysis.
+- [x] **8 Chrome tests passed.** Covered saving by name, reopening, editing a copy, starting a blank goal, retaining saved history, and the order of asset mix, stock sectors, and explanation. Type check and production build passed on Node 24.
+- [x] Applied the migration twice on a disposable PostgreSQL database. An existing draft kept its ID and revision and remained active.
+- [x] Verified the [M5 migration](../db/migrations/003_saved_analyses.sql) on Supabase. Both draft columns and the owner policy are in place. The app can read, insert and delete saved analyses, and has no update permission.
+- [ ] Review save, reopen and edit a copy with a connected account.
 
 ### M6. Deployment
 

@@ -1,4 +1,5 @@
 import type { AllocationResult } from "./allocation";
+import { useId } from "react";
 import { ChoiceField, TextField } from "./question-fields";
 import {
   amountLabel, dateLabel, effectiveTiming, forcedSale, goals, lossCapacity, reserve,
@@ -131,13 +132,14 @@ function choiceLabel(options: readonly { value: string; label: string }[], value
 
 export function ReviewAnswers({ answers, errors, allocation, edit }: {
   answers: Answers;
-  errors: Record<QuestionStep, Errors>;
+  errors?: Record<QuestionStep, Errors>;
   allocation: AllocationResult;
-  edit: (step: QuestionStep) => void;
+  edit?: (step: QuestionStep) => void;
 }) {
+  const reviewId = useId();
   const goal = answers.goal_type ? goals[answers.goal_type].label : "Not answered";
   const timing = effectiveTiming(answers);
-  const valid = Object.values(errors).every((group) => Object.keys(group).length === 0);
+  const valid = errors && Object.values(errors).every((group) => Object.keys(group).length === 0);
   const rows: Record<QuestionStep, [string, string][]> = {
     goal: [
       ["Goal type", goal],
@@ -170,19 +172,19 @@ export function ReviewAnswers({ answers, errors, allocation, edit }: {
     <>
       {valid && (allocation.status === "needs_answers" || allocation.status === "needs_clarification")
         && allocation.allowHoldingsPreview && (
-        <aside className="review-note" aria-labelledby="pause-title">
-          <h2 id="pause-title">You can keep going</h2>
+        <aside className="review-note" aria-labelledby={reviewId + "-pause"}>
+          <h2 id={reviewId + "-pause"}>You can keep going</h2>
           <p>{allocation.reason} You can still preview holdings.</p>
         </aside>
       )}
       {(Object.keys(rows) as QuestionStep[]).map((group) => (
-        <section key={group} className="review-group" aria-labelledby={group + "-review"}>
+        <section key={group} className="review-group" aria-labelledby={reviewId + "-" + group}>
           <div className="review-title">
-            <h2 id={group + "-review"}>{questionTitles[group]}</h2>
-            <button type="button" className="text-button" onClick={() => edit(group)}
-              aria-label={"Edit " + questionTitles[group].toLowerCase()}>Edit <span aria-hidden="true">↗</span></button>
+            <h2 id={reviewId + "-" + group}>{questionTitles[group]}</h2>
+            {edit && <button type="button" className="text-button" onClick={() => edit(group)}
+              aria-label={"Edit " + questionTitles[group].toLowerCase()}>Edit <span aria-hidden="true">↗</span></button>}
           </div>
-          {Object.values(errors[group]).map((error) => <p className="field-error" key={error}>{error}</p>)}
+          {Object.values(errors?.[group] ?? {}).map((error) => <p className="field-error" key={error}>{error}</p>)}
           <dl>
             {rows[group].map(([label, value]) => (
               <div key={label}><dt>{label}</dt><dd>{value}</dd></div>
@@ -191,16 +193,16 @@ export function ReviewAnswers({ answers, errors, allocation, edit }: {
         </section>
       ))}
       {valid && allocation.status === "needs_review" && (
-        <aside className="review-note" aria-labelledby="pause-title">
-          <h2 id="pause-title">Essential expenses come first</h2>
+        <aside className="review-note" aria-labelledby={reviewId + "-pause"}>
+          <h2 id={reviewId + "-pause"}>Essential expenses come first</h2>
           <p>{allocation.reason} You can edit your answers or open the holdings-only preview.</p>
         </aside>
       )}
       {valid && allocation.status === "needs_separate_goal" && (
-        <aside className="review-note" aria-labelledby="pause-title">
-          <h2 id="pause-title">Use a separate goal</h2>
+        <aside className="review-note" aria-labelledby={reviewId + "-pause"}>
+          <h2 id={reviewId + "-pause"}>Use a separate goal</h2>
           <p>{allocation.reason}</p>
-          <button type="button" className="text-button" onClick={() => edit(allocation.editStep)}>Return to timing</button>
+          {edit && <button type="button" className="text-button" onClick={() => edit(allocation.editStep)}>Return to timing</button>}
         </aside>
       )}
     </>

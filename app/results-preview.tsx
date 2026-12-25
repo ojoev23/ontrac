@@ -1,9 +1,10 @@
 import Decimal from "decimal.js";
+import { useId } from "react";
 import type { AllocationResult, SelectedAllocation } from "./allocation";
 import { compareAssets, type Asset, type AssetComparison } from "./asset-comparison";
 import { amountLabel, dateLabel, type QuestionStep } from "./questionnaire-model";
 import { testHoldings } from "./test-holdings";
-import type { AccountTotals, PortfolioView } from "./snaptrade-contract";
+import type { AccountTotals, PortfolioResults, SavedView } from "./snaptrade-contract";
 import { PositionClassification, SectorPanel, type EditClassification } from "./sector-panel";
 
 const assetLabels: Record<Asset, string> = {
@@ -44,13 +45,14 @@ const unavailable: Record<Exclude<AssetComparison["status"], "ready" | "partial"
 };
 
 function AssetMix({ comparison, hasReference, sample }: { comparison: AssetComparison; hasReference: boolean; sample: boolean }) {
+  const heading = useId();
   const message = comparison.status === "ready" || comparison.status === "partial"
     ? null
     : unavailable[comparison.status];
   return (
-    <section aria-labelledby="preview-assets">
+    <section aria-labelledby={heading}>
       <div className="preview-heading">
-        <div><h2 id="preview-assets">Asset mix</h2><p>{sample ? "Share of the sample portfolio" : "Share of the selected accounts"}</p></div>
+        <div><h2 id={heading}>Asset mix</h2><p>{sample ? "Share of the sample portfolio" : "Share of the selected accounts"}</p></div>
         <p className="preview-total">{displayUsd(comparison.totalUsd)} <span>{sample ? "Sample total" : "Known USD total"}</span></p>
       </div>
       {message ? (
@@ -101,10 +103,11 @@ function AssetMix({ comparison, hasReference, sample }: { comparison: AssetCompa
   );
 }
 
-function ReferenceExplanation({ allocation }: { allocation: SelectedAllocation }) {
+function ReferenceExplanation({ allocation, assumptions }: { allocation: SelectedAllocation; assumptions?: readonly string[] }) {
+  const heading = useId();
   return (
-    <section className="preview-detail" aria-labelledby="reference-explanation">
-      <h2 id="reference-explanation">Why this reference?</h2>
+    <section className="preview-detail" aria-labelledby={heading}>
+      <h2 id={heading}>Why this reference?</h2>
       <p>The lowest limit sets the mix at <strong>{allocation.weights.stocks}% stocks</strong>.</p>
       <dl className="stock-limits">
         {(Object.keys(factorLabels) as (keyof typeof factorLabels)[]).map((factor) => (
@@ -118,7 +121,7 @@ function ReferenceExplanation({ allocation }: { allocation: SelectedAllocation }
           </div>
         ))}
       </dl>
-      <p>Monthly contributions and target amounts are goal details. The mix uses timing, risk preference, and ability to absorb a loss.</p>
+      <p>{assumptions?.slice(1).join(" ") ?? "Monthly contributions and target amounts are goal details. The mix uses timing, risk preference, and ability to absorb a loss."}</p>
       <p>Calculated {dateLabel(allocation.analysisDate)} · {allocation.version}</p>
     </section>
   );
@@ -146,7 +149,7 @@ function AccountEvidence({ account, save }: { account: AccountTotals; save?: Edi
             <strong>{position.label}</strong>{" · "}
             {position.usdValue === null ? position.method === "counted_in_cash" ? "Included in cash" : position.reason
               : displayUsd(position.usdValue) + (position.method === "shares_times_price" ? " (shares × USD price)" : "")}
-            {position.classification && save
+            {position.classification
               ? <PositionClassification key={JSON.stringify([position.classification.key, position.classification.correction])}
                   info={position.classification} save={save} />
               : position.kind === "etf" && position.method === "shares_times_price" && " · Asset mix unknown"}
@@ -157,37 +160,42 @@ function AccountEvidence({ account, save }: { account: AccountTotals; save?: Edi
   );
 }
 
-export function ResultsPreview({ allocation, edit, portfolio, saveClassification }: {
+export function ResultsPreview({ allocation, edit, portfolio, saveClassification, archived }: {
   allocation: AllocationResult;
-  edit: (step: QuestionStep) => void;
-  portfolio?: PortfolioView;
+  edit?: (step: QuestionStep) => void;
+  portfolio?: PortfolioResults;
   saveClassification?: EditClassification;
+  archived?: Pick<SavedView, "savedAt" | "assumptions">;
 }) {
+  const headingId = useId();
   const hasReference = allocation.status === "selected";
   const comparison = portfolio?.comparison ?? compareAssets(testHoldings, hasReference ? allocation.weights : null);
   return (
     <div className="preview">
       <aside className="sample-notice">
-        <span>{portfolio ? "SnapTrade" : "Test data"}</span>
-        <p>{portfolio ? "Fetched " + new Date(portfolio.fetchedAt).toLocaleString() + ". Brokerage data may be cached."
+        <span>{archived ? "Saved snapshot" : portfolio ? "SnapTrade" : "Test data"}</span>
+        <p>{archived && portfolio
+          ? "Saved " + new Date(archived.savedAt).toLocaleString() + " · Holdings fetched " + new Date(portfolio.fetchedAt).toLocaleString()
+          : portfolio ? "Fetched " + new Date(portfolio.fetchedAt).toLocaleString() + ". Brokerage data may be cached."
           : hasReference ? "Current weights use sample holdings. The reference uses your answers." : "Current weights use sample holdings."}</p>
       </aside>
       <AssetMix comparison={comparison} hasReference={hasReference} sample={!portfolio} />
       {portfolio?.exposure && <SectorPanel view={portfolio.exposure} hasReference={hasReference} />}
+      {hasReference ? <ReferenceExplanation allocation={allocation} assumptions={archived?.assumptions} /> : (
+        <aside className="review-note" aria-labelledby={headingId + "-reference"}>
+          <h2 id={headingId + "-reference"}>Reference unavailable</h2>
+          <p>{allocation.reason}</p>
+          {edit && <button type="button" className="text-button" onClick={() => edit(allocation.editStep)}>Edit {allocation.editStep}</button>}
+        </aside>
+      )}
       {portfolio && (
-        <section className="preview-detail" aria-labelledby="selected-account-totals">
-          <h2 id="selected-account-totals">Account totals and holdings</h2>
-          <p>{portfolio.correctionsAvailable ? "Open an account to review or correct classifications."
+        <section className="preview-detail" aria-labelledby={headingId + "-accounts"}>
+          <h2 id={headingId + "-accounts"}>Account totals and holdings</h2>
+          <p>{archived ? "Classifications and values from the saved comparison."
+            : portfolio.correctionsAvailable ? "Open an account to review or correct classifications."
             : "Apply the M4 database migration to enable corrections and caching."}</p>
           {portfolio.accounts.map((account) => <AccountEvidence key={account.id} account={account} save={saveClassification} />)}
         </section>
-      )}
-      {hasReference ? comparison.rows.length > 0 && <ReferenceExplanation allocation={allocation} /> : (
-        <aside className="review-note" aria-labelledby="withheld-reference">
-          <h2 id="withheld-reference">Reference unavailable</h2>
-          <p>{allocation.reason}</p>
-          <button type="button" className="text-button" onClick={() => edit(allocation.editStep)}>Edit {allocation.editStep}</button>
-        </aside>
       )}
     </div>
   );

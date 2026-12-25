@@ -1,5 +1,5 @@
 import Decimal from "decimal.js";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { assets, assetNames, sectors, sectorNames, type Change, type ClassificationView,
   type ExposureView, type Fractions, type Source, type Split } from "./exposure";
 import { amountLabel } from "./questionnaire-model";
@@ -19,10 +19,11 @@ export function SourceLine({ source }: { source: Source }) {
 }
 
 export function SectorPanel({ view, hasReference }: { view: ExposureView; hasReference: boolean }) {
+  const heading = useId();
   const partial = view.unknown !== "0" || view.targetUnknown !== "0";
   return (
-    <section className="preview-detail sector-panel" aria-labelledby="sector-heading">
-      <h2 id="sector-heading">Stock sectors</h2>
+    <section className="preview-detail sector-panel" aria-labelledby={heading}>
+      <h2 id={heading}>Stock sectors</h2>
       {view.equity === null ? <p>No confirmed equity to break down by sector.</p> : (
         <p>{dollars(view.equity)} confirmed equity · {percent(view.coverage)} classified by sector</p>
       )}
@@ -117,7 +118,7 @@ function CorrectionEditor({ info, save, cancel }: { info: ClassificationView; sa
   </div>;
 }
 
-export function PositionClassification({ info, save }: { info: ClassificationView; save: EditClassification }) {
+export function PositionClassification({ info, save }: { info: ClassificationView; save?: EditClassification }) {
   const [editing, setEditing] = useState(false);
   return <div className="classification">
     <strong>{info.correction ? "User-entered" : "Imported"}</strong>
@@ -125,8 +126,8 @@ export function PositionClassification({ info, save }: { info: ClassificationVie
       percent(new Decimal(info.assets[key]).times(100).toFixed()) + " " + assetNames[key]).join(" · ")}
     {!info.correction && info.reason && " · " + info.reason}
     <SourceLine source={info.source} />
-    {editing ? <CorrectionEditor info={info} save={save} cancel={() => setEditing(false)} />
-      : info.key && <>
+    {editing && save ? <CorrectionEditor info={info} save={save} cancel={() => setEditing(false)} />
+      : info.key && save && <>
         <button type="button" className="text-button" onClick={() => setEditing(true)}>Correct {info.source.ticker}</button>
         {info.correction && <button type="button" className="text-button"
           onClick={() => save({ key: info.key!, correction: null })}>Reset to imported</button>}

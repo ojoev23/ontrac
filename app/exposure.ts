@@ -121,6 +121,8 @@ export function sectorComparison(items: ExposureInput[], benchmark: { vti: Class
     equity: current?.equity.toFixed() ?? null, coverage: current?.coverage.toFixed() ?? null,
     benchmarkCoverage: benchmarkCoverage?.toFixed() ?? null, unknown: unknown?.toFixed() ?? null,
     targetUnknown: current ? targetUnknown?.toFixed() ?? null : null, rows: current ? rows : [],
+    benchmarkWeights: valid ? Object.fromEntries(sectors.map((key, index) => [key, targets[index]!.toFixed()])) : null,
+    benchmarkUnknown: targetUnknown?.toFixed() ?? null,
   };
 }
 export type ExposureView = ReturnType<typeof sectorComparison> & { portfolio: Source[]; benchmark: Source[] };

@@ -41,7 +41,7 @@ export async function sessionView(config: Config, session: Session | null): Prom
   if (!session?.userId) return { status: "disconnected", draft: null };
   const result = await database(config).query<DraftRow & { status: Connection["status"] | null }>(
     `select d.id, d.revision, d.draft, d.selected_account_ids, c.status
-     from ontrac.sessions s join ontrac.goal_drafts d on d.user_id = s.user_id
+     from ontrac.sessions s join ontrac.goal_drafts d on d.user_id = s.user_id and d.is_active
      left join ontrac.oauth_connections c on c.user_id = s.user_id
      where s.digest = $1 and s.user_id = $2 and s.expires_at > now()`, [session.digest, session.userId]);
   const row = result.rows[0];
@@ -144,9 +144,9 @@ export async function installAuthorization(
       // The user explicitly chose to connect this tab's questionnaire.
       await db.query(
         `insert into ontrac.goal_drafts(user_id, questionnaire_version, goal_type, draft)
-         values($1, $2, $3, $4) on conflict(user_id) do update set draft = excluded.draft,
+         values($1, $2, $3, $4) on conflict(user_id) where is_active do update set draft = excluded.draft,
          goal_type = excluded.goal_type, questionnaire_version = excluded.questionnaire_version,
-         selected_account_ids = '{}', revision = ontrac.goal_drafts.revision + 1, updated_at = now()`,
+         selected_account_ids = '{}', latest_comparison = null, revision = ontrac.goal_drafts.revision + 1, updated_at = now()`,
         [userId, draft.version, draft.answers.goal_type, draft]);
     }
     await db.query("delete from ontrac.sessions where digest = $1", [sessionDigest]);
@@ -160,8 +160,8 @@ export async function installAuthorization(
 export async function updateDraft(config: Config, owner: Owner, id: string, revision: number, draft: Draft) {
   const result = await database(config).query<DraftRow>(
     `update ontrac.goal_drafts d set draft = $4, questionnaire_version = $5, goal_type = $6,
-       revision = revision + 1, updated_at = now()
-     where d.user_id = $1 and d.id = $2 and d.revision = $3
+       revision = revision + 1, latest_comparison = null, updated_at = now()
+     where d.user_id = $1 and d.id = $2 and d.revision = $3 and d.is_active
        and exists (select 1 from ontrac.sessions s where s.user_id = d.user_id and digest = $7 and expires_at > now())
      returning ${draftFields}`,
     [owner.userId, id, revision, draft, draft.version, draft.answers.goal_type, owner.digest]);
@@ -171,7 +171,7 @@ export async function updateDraft(config: Config, owner: Owner, id: string, revi
 
 export async function readDraft(config: Config, owner: Owner, id: string, revision: number) {
   const result = await database(config).query<DraftRow>(
-    `select ${draftFields} from ontrac.goal_drafts d where user_id = $1 and id = $2 and revision = $3
+    `select ${draftFields} from ontrac.goal_drafts d where user_id = $1 and id = $2 and revision = $3 and d.is_active
      and exists (select 1 from ontrac.sessions s where s.user_id = d.user_id and digest = $4 and expires_at > now())`,
     [owner.userId, id, revision, owner.digest]);
   if (!result.rows[0]) throw new Problem(409, "This draft changed in another tab. Reload to continue.");
@@ -181,7 +181,7 @@ export async function readDraft(config: Config, owner: Owner, id: string, revisi
 export async function saveSelection(db: PoolClient, owner: Owner, id: string, revision: number, accountIds: string[], tokenVersion: string) {
   const result = await db.query<DraftRow>(
     `update ontrac.goal_drafts d set selected_account_ids = $4, revision = revision + 1, updated_at = now()
-     where d.user_id = $1 and d.id = $2 and d.revision = $3
+     where d.user_id = $1 and d.id = $2 and d.revision = $3 and d.is_active
        and exists (select 1 from ontrac.sessions s where s.user_id = d.user_id and digest = $5 and expires_at > now())
        and exists (select 1 from ontrac.oauth_connections c where c.user_id = d.user_id and c.status = 'active' and token_version = $6)
      returning ${draftFields}`, [owner.userId, id, revision, accountIds, owner.digest, tokenVersion]);
@@ -257,7 +257,7 @@ export async function disconnect(config: Config, owner: Owner) {
         [owner.userId]);
     }
     await db.query("delete from ontrac.accounts where user_id = $1", [owner.userId]);
-    await db.query("update ontrac.goal_drafts set selected_account_ids = '{}', revision = revision + 1, updated_at = now() where user_id = $1", [owner.userId]);
+    await db.query("update ontrac.goal_drafts set selected_account_ids = '{}', latest_comparison = null, revision = revision + 1, updated_at = now() where user_id = $1", [owner.userId]);
   });
 }
 

@@ -4,6 +4,7 @@ import { draftSchema } from "../../questionnaire-model";
 import { changeSchema } from "../../exposure";
 import { configuration, Problem } from "../../server/config";
 import { refreshAccounts, selectedPortfolio } from "../../server/portfolio";
+import { beginDraft, deleteAnalysis, listAnalyses, openAnalysis, saveAnalysis } from "../../server/analyses";
 import { randomSecret } from "../../server/secret-storage";
 import { authorizationUrl } from "../../server/snaptrade";
 import { cookieDigest, disconnect, findSession, guestSeconds, saveAttempt, sessionCookie, sessionView, signOut, updateDraft } from "../../server/snaptrade-store";
@@ -23,6 +24,11 @@ const actionSchema = z.discriminatedUnion("action", [
   }),
   z.object({ action: z.literal("disconnect") }),
   z.object({ action: z.literal("sign-out") }),
+  z.strictObject({ action: z.literal("save-analysis"), ...draftKey, title: z.string().trim().min(1).max(100), requestId: z.uuid() }),
+  z.strictObject({ action: z.literal("list-analyses"), after: z.uuid().optional() }),
+  z.strictObject({ action: z.literal("open-analysis"), id: z.uuid() }),
+  z.strictObject({ action: z.literal("delete-analysis"), id: z.uuid() }),
+  z.strictObject({ action: z.literal("new-draft"), ...draftKey, from: z.uuid().optional() }),
 ]);
 
 function json(body: unknown, status = 200) {
@@ -30,6 +36,11 @@ function json(body: unknown, status = 200) {
 }
 
 function errorResponse(error: unknown) {
+  if (typeof error === "object" && error !== null && "code" in error && "message" in error
+    && ["42703", "42P01", "42P10"].some(code => code === error.code)
+    && /is_active|latest_comparison|saved_analyses|ON CONFLICT/.test(String(error.message))) {
+    return json({ error: "Apply the M5 database migration (003_saved_analyses.sql), then reload Ontrac." }, 503);
+  }
   return error instanceof Problem ? json({ error: error.message }, error.status)
     : json({ error: "Ontrac could not complete the request. Check the database and SnapTrade setup, then retry." }, 503);
 }
@@ -84,6 +95,11 @@ export async function POST(request: NextRequest) {
       case "compare": return json(await selectedPortfolio(config, owner, {
         ...action, accountIds: [...new Set(action.accountIds)],
       }));
+      case "save-analysis": return json(await saveAnalysis(config, owner, action), 201);
+      case "list-analyses": return json(await listAnalyses(config, owner, action.after));
+      case "open-analysis": return json(await openAnalysis(config, owner, action.id));
+      case "delete-analysis": return json(await deleteAnalysis(config, owner, action.id));
+      case "new-draft": return json({ draft: await beginDraft(config, owner, action, action.from) }, 201);
       case "disconnect": {
         await disconnect(config, owner);
         return json(await sessionView(config, owner));

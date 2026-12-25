@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
 import type { AllocationResult } from "./allocation";
-import { localDate, type Draft, type QuestionStep } from "./questionnaire-model";
+import { goals, localDate, type Draft, type QuestionStep } from "./questionnaire-model";
 import { ResultsPreview } from "./results-preview";
 import type { Change } from "./exposure";
 import { snaptradeRequest, SnapTradeRequestError } from "./snaptrade-client";
-import type { AccountView, PortfolioView, SessionView, StoredDraft } from "./snaptrade-contract";
+import type { AccountView, PortfolioView, SavedSummary, SessionView, StoredDraft } from "./snaptrade-contract";
 
 const signInMessage = {
   denied: "SnapTrade access was canceled. Your answers are still here.",
@@ -13,13 +13,64 @@ const signInMessage = {
 
 type LiveSession = Exclude<SessionView, { status: "sample" }>;
 
-export function LivePortfolio({ session, draft, allocation, edit, updateSession, callbackNotice }: {
+function referenceChange(before: AllocationResult | null, after: AllocationResult) {
+  if (!before) return null;
+  if (before.status === "selected" && after.status === "selected") {
+    if (before.model_id === after.model_id) return "The reference mix stayed the same.";
+    return "The stock reference changed from " + before.weights.stocks + "% to " + after.weights.stocks + "%.";
+  }
+  if (before.status === "selected") return "This version shows holdings only. Review the reason below.";
+  return after.status === "selected" ? "This version now has a reference mix." : null;
+}
+
+function SaveAnalysis({ portfolio, goal }: { portfolio: PortfolioView; goal: Draft["answers"] }) {
+  const [title, setTitle] = useState(goal.goal_name?.trim() || (goal.goal_type ? goals[goal.goal_type].label : ""));
+  const [requestId, setRequestId] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState<SavedSummary | null>(null);
+  const [error, setError] = useState("");
+  async function save() {
+    if (!title.trim() || busy) return;
+    setBusy(true);
+    setError("");
+    const key = requestId ?? crypto.randomUUID();
+    setRequestId(key);
+    try {
+      setSaved(await snaptradeRequest<SavedSummary>({
+        action: "save-analysis", draftId: portfolio.draft.id, revision: portfolio.draft.revision, title, requestId: key,
+      }));
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "Could not save this analysis.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <section className="preview-detail" aria-labelledby="save-heading">
+    <h2 id="save-heading">Save this analysis</h2>
+    {saved ? <p role="status">Saved “{saved.title}”. Open Saved analyses to find it again.</p> : <>
+      <label htmlFor="analysis-name">Analysis name</label>
+      <div className="portfolio-actions">
+        <input className="analysis-name" id="analysis-name" maxLength={100} value={title} disabled={busy}
+          onChange={event => { setTitle(event.target.value); setRequestId(undefined); }}
+          onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); void save(); } }} />
+        <button type="button" className="primary-button" disabled={busy || !title.trim()} onClick={save}>
+          {busy ? "Saving…" : "Save analysis"}
+        </button>
+      </div>
+      {error && <p className="field-error" role="alert">{error}</p>}
+    </>}
+  </section>;
+}
+
+export function LivePortfolio({ session, draft, allocation, edit, updateSession, callbackNotice, previousReference, onCompared }: {
   session: LiveSession;
   draft: Draft;
   allocation: AllocationResult;
   edit: (step: QuestionStep) => void;
   updateSession: (session: SessionView) => void;
   callbackNotice: keyof typeof signInMessage | null;
+  previousReference: AllocationResult | null;
+  onCompared: (result: AllocationResult) => void;
 }) {
   const [accounts, setAccounts] = useState<AccountView[] | null>(null);
   const [selected, setSelected] = useState<string[]>(session.draft?.selectedAccountIds ?? []);
@@ -89,6 +140,7 @@ export function LivePortfolio({ session, draft, allocation, edit, updateSession,
       });
       updateSession({ status: "connected", draft: next.draft });
       setPortfolio(next);
+      onCompared(next.reference ?? allocation);
       if (change) setNotice(change.correction ? "Correction saved. Comparison updated." : "Imported classification restored.");
     });
   }
@@ -166,7 +218,9 @@ export function LivePortfolio({ session, draft, allocation, edit, updateSession,
       </section>
       {portfolio && <fieldset disabled={!!busy} className="panel-content">
         {notice && <p role="status">{notice}</p>}
-        <ResultsPreview allocation={allocation} edit={edit} portfolio={portfolio} saveClassification={compare} />
+        {previousReference && <p role="status">{referenceChange(previousReference, portfolio.reference ?? allocation)}</p>}
+        <ResultsPreview allocation={portfolio.reference ?? allocation} edit={edit} portfolio={portfolio} saveClassification={compare} />
+        <SaveAnalysis key={portfolio.draft.id + ":" + portfolio.draft.revision} portfolio={portfolio} goal={draft.answers} />
       </fieldset>}
       <div className="portfolio-actions">
         <button type="button" className="text-button" onClick={disconnect} disabled={!!busy}>Disconnect SnapTrade</button>

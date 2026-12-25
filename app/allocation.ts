@@ -4,6 +4,11 @@ import {
 } from "./questionnaire-model";
 
 export const allocationVersion = "allocation-v1.0";
+export const allocationAssumptions = [
+  "The lowest stock limit sets the reference.",
+  "Monthly contributions and target amounts are goal details.",
+  "Even low-stock and short-term holdings can lose value.",
+] as const;
 
 const references = {
   0: { model_id: "S0", stocks: 0, bonds: 0, cash: 100, usStocks: 0, nonUsStocks: 0 },
