@@ -88,7 +88,9 @@ test("select accounts, retry a failed fetch, and disconnect without losing the d
   await page.getByLabel("Technology %").fill("20");
   await page.getByRole("button", { name: "Apply correction" }).click();
   await expect(page.getByText("User-entered")).toBeVisible();
-  await expect(page.getByRole("row", { name: /Technology.*\$24.*20%/ })).toBeVisible();
+  const technology = page.getByRole("row", { name: /^Technology/ });
+  await expect(technology.getByRole("cell").nth(0)).toHaveText(/20%\s*\$24/);
+  await expect(technology.getByRole("cell").nth(1)).toHaveText("—");
   await page.getByRole("button", { name: "Reset to imported" }).click();
   await expect(page.getByText("Imported classification restored.")).toBeVisible();
   await expect(page.getByRole("row", { name: /Unknown.*71.43%/ })).toBeVisible();
@@ -117,9 +119,14 @@ test("save, reopen and edit a copy, then start a blank goal", async ({ page }) =
     currency: "USD", connection: "active", updatedAt: null,
   };
   const portfolio = {
-    comparison: compareAssets([{ id: "stock", asset: "stocks", usdValue: "220" }], reference.weights),
-    exposure: { ...sectorComparison([{ usdValue: "220", classification: { assets: single("stocks"), whole: { technology: "1" } } }], null),
-      portfolio: [], benchmark: [] },
+    comparison: compareAssets([{ id: "stock", asset: "stocks", usdValue: "12200" }], reference.weights),
+    exposure: { ...sectorComparison([{ usdValue: "12200", classification: { assets: single("stocks"), whole: { technology: "0.425" } } }], {
+      vti: { assets: single("stocks"), whole: { technology: "0.3" } },
+      vxus: { assets: single("stocks"), whole: { technology: "0.3" } },
+    }), portfolio: [], benchmark: ["VTI", "VXUS"].map(ticker => ({
+      ticker, url: "https://tickerinside.com/etf/" + ticker.toLowerCase() + "/",
+      asOf: "2026-12-19", fetched: null, cached: false, stale: false, issue: null,
+    })) },
     accounts: [], fetchedAt: "2026-12-19T12:00:00Z", correctionsAvailable: true,
   };
   let saved: SavedView | null = null;
@@ -157,6 +164,29 @@ test("save, reopen and edit a copy, then start a blank goal", async ({ page }) =
 
   await page.goto("/");
   await page.getByRole("button", { name: "Compare selected accounts" }).click();
+  async function checkAmounts(scope: import("@playwright/test").Locator) {
+    const stock = scope.getByRole("table", { name: "Selected account asset mix" }).getByRole("row", { name: /^Stocks/ });
+    await expect(stock.getByRole("cell").nth(0)).toHaveText(/100%\s*\$12,200/);
+    await expect(stock.getByRole("cell").nth(1)).toHaveText(/50%\s*\$6,100/);
+    const technology = scope.getByRole("row", { name: /^Technology/ });
+    await expect(technology.getByRole("rowheader")).toHaveText("Technology");
+    await expect(technology.getByRole("cell").nth(0)).toHaveText(/42.5%\s*\$5,185/);
+    await expect(technology.getByRole("cell").nth(1)).toHaveText(/30%\s*\$3,660/);
+    const assetGap = stock.getByText("+50", { exact: true });
+    const sectorGap = technology.getByText("+12.5", { exact: true });
+    const negative = scope.getByRole("row", { name: /^Bonds/ }).getByText("−40", { exact: true });
+    await expect(assetGap).toHaveAttribute("data-direction", "positive");
+    await expect(sectorGap).toHaveAttribute("data-direction", "positive");
+    await expect(negative).toHaveAttribute("data-direction", "negative");
+    expect(await assetGap.evaluate(el => getComputedStyle(el).backgroundColor))
+      .toBe(await sectorGap.evaluate(el => getComputedStyle(el).backgroundColor));
+    expect(await negative.evaluate(el => getComputedStyle(el).backgroundColor))
+      .not.toBe(await assetGap.evaluate(el => getComputedStyle(el).backgroundColor));
+    const colors = await technology.getByRole("cell").evaluateAll(cells =>
+      cells.slice(0, 2).map(cell => getComputedStyle(cell).backgroundColor));
+    expect(colors[0]).not.toEqual(colors[1]);
+  }
+  await checkAmounts(page.getByRole("main"));
   await page.getByLabel("Analysis name").fill("December copy");
   await page.getByRole("button", { name: "Save analysis", exact: true }).click();
   await expect(page.getByText("Saved “December copy”", { exact: false })).toBeVisible();
@@ -168,6 +198,9 @@ test("save, reopen and edit a copy, then start a blank goal", async ({ page }) =
   ]);
   await expect(page.getByRole("region", { name: "December copy" })
     .getByText("Calculated Dec 19, 2026", { exact: false })).toBeVisible();
+  await page.setViewportSize({ width: 360, height: 760 });
+  await checkAmounts(page.getByRole("region", { name: "December copy" }));
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
   expect(compareCalls).toBe(1);
   await page.getByRole("button", { name: "Edit a copy" }).click();
   await expect(page.getByRole("heading", { name: "Review your answers" })).toBeVisible();

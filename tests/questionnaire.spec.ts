@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 
 const year = new Date().getFullYear() + 2;
@@ -7,6 +7,15 @@ const earlier = year + "-04-12";
 
 function next(page: Page) {
   return page.getByRole("button", { name: "Continue" }).click();
+}
+
+async function expectMixRow(row: Locator, current: string, reference: string, gap: string) {
+  const cells = row.getByRole("cell");
+  await expect(cells.nth(0).getByText(current, { exact: true })).toBeVisible();
+  await expect(cells.nth(1).getByText(reference, { exact: true })).toBeVisible();
+  await expect(cells.nth(2).getByText(gap, { exact: true })).toHaveAttribute(
+    "data-direction", gap.startsWith("+") ? "positive" : gap.startsWith("−") ? "negative" : "zero",
+  );
 }
 
 function choose(page: Page, group: string | RegExp, value: string | RegExp) {
@@ -67,7 +76,7 @@ test("house answers survive Back, editing, and refresh; early use sets the refer
 
   await page.getByRole("button", { name: "Preview results" }).click();
   await expect(page.getByText("Test data", { exact: true })).toBeVisible();
-  await expect(page.getByRole("table", { name: "Sample asset mix" }).getByRole("row", { name: /^Stocks/ })).toContainText("60%0%+60");
+  await expectMixRow(page.getByRole("table", { name: "Sample asset mix" }).getByRole("row", { name: /^Stocks/ }), "60%", "0%", "+60");
   await expect(page.getByText(/Your earlier spending date is Apr 12/)).toBeVisible();
   await page.reload();
   await expect(page.getByRole("heading", { name: "Results preview" })).toBeVisible();
@@ -192,9 +201,9 @@ test("editing a house date reranks the comparison and contributions leave it unc
   const table = page.getByRole("table", { name: "Sample asset mix" });
   const stocks = table.getByRole("row", { name: /^Stocks/ });
   const cash = table.getByRole("row", { name: /^Cash/ });
-  await expect(stocks).toContainText("60%50%+10");
-  await expect(table.getByRole("row", { name: /^Bonds/ })).toContainText("30%40%−10");
-  await expect(cash).toContainText("10%10%0");
+  await expectMixRow(stocks, "60%", "50%", "+10");
+  await expectMixRow(table.getByRole("row", { name: /^Bonds/ }), "30%", "40%", "−10");
+  await expectMixRow(cash, "10%", "10%", "0");
   await expect(page.getByText("Sets the mix", { exact: true })).toHaveCount(2);
   await page.getByRole("button", { name: "Back to review" }).click();
   await page.getByRole("button", { name: "Edit timing" }).click();
@@ -202,8 +211,8 @@ test("editing a house date reranks the comparison and contributions leave it unc
   await page.getByRole("button", { name: "Save changes" }).click();
   await page.getByRole("button", { name: "Preview results" }).click();
   await expect(table.getByRole("row").nth(1)).toContainText("Cash / short-term");
-  await expect(cash).toContainText("10%100%−90");
-  await expect(stocks).toContainText("60%0%+60");
+  await expectMixRow(cash, "10%", "100%", "−90");
+  await expectMixRow(stocks, "60%", "0%", "+60");
   await expect(page.getByText("Sets the mix", { exact: true })).toHaveCount(1);
   const before = await table.innerText();
   await page.getByRole("button", { name: "Back to review" }).click();
@@ -231,6 +240,11 @@ test("mobile layout and keyboard flow pass an automated accessibility check", as
   await next(page);
   await page.getByRole("button", { name: "Preview results" }).click();
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+  const sizes = await page.locator(".allocation-track").evaluateAll(tracks =>
+    tracks.map(track => ({ x: track.getBoundingClientRect().x, width: track.getBoundingClientRect().width })));
+  expect(sizes).toHaveLength(2);
+  expect(sizes[0].width).toBeGreaterThan(0);
+  expect(sizes[0]).toEqual(sizes[1]);
   const { violations } = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
   expect(violations).toEqual([]);
 });

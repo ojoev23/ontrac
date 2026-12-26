@@ -2,10 +2,11 @@ import Decimal from "decimal.js";
 import { useId } from "react";
 import type { AllocationResult, SelectedAllocation } from "./allocation";
 import { compareAssets, type Asset, type AssetComparison } from "./asset-comparison";
-import { amountLabel, dateLabel, type QuestionStep } from "./questionnaire-model";
+import { dateLabel, type QuestionStep } from "./questionnaire-model";
 import { testHoldings } from "./test-holdings";
 import type { AccountTotals, PortfolioResults, SavedView } from "./snaptrade-contract";
 import { PositionClassification, SectorPanel, type EditClassification } from "./sector-panel";
+import { ComparisonGap, ComparisonValue, displayUsd, shareUsd } from "./comparison-display";
 
 const assetLabels: Record<Asset, string> = {
   stocks: "Stocks",
@@ -25,24 +26,45 @@ function displayedNumber(value: string) {
   return new Decimal(value).toDecimalPlaces(2);
 }
 
-function signedGap(value: string | null) {
-  if (value === null) return "—";
-  const rounded = displayedNumber(value);
-  if (rounded.isZero()) return "0";
-  return (rounded.isNegative() ? "−" : "+") + rounded.abs().toFixed();
-}
-
-function displayUsd(value: string) {
-  const amount = displayedNumber(value);
-  return (amount.isNegative() ? "−" : "") + amountLabel(amount.abs().toFixed());
-}
-
 const unavailable: Record<Exclude<AssetComparison["status"], "ready" | "partial">, string> = {
   unsupported: "These holdings include positions the allocation check cannot compare.",
   unvalued: "Some holdings have no USD value. The total shown includes known values only.",
   needs_reconciliation: "The holdings total differs from the reported total. Review the values before comparing.",
   empty: "There’s no portfolio value to compare.",
 };
+
+function AllocationBars({ rows, hasReference }: { rows: AssetComparison["rows"]; hasReference: boolean }) {
+  // Keep segment order stable even when the table is sorted by gap.
+  const byAsset = new Map(rows.map(row => [row.asset, row]));
+  const segments = (Object.keys(assetLabels) as Asset[]).flatMap(asset => {
+    const row = byAsset.get(asset);
+    return row && (new Decimal(row.currentPercent).gt(0) || (row.referencePercent ?? 0) > 0) ? [row] : [];
+  });
+  function bar(label: string, side: "current" | "reference") {
+    return <>
+      <span className={`allocation-label comparison-${side}`}>{label}</span>
+      <div className={`allocation-track allocation-track-${side}`}>
+        {segments.map(row => {
+          const weight = side === "current" ? row.currentPercent : row.referencePercent ?? 0;
+          return new Decimal(weight).gt(0)
+            ? <span key={row.asset} data-asset={row.asset} style={{ width: weight + "%" }} />
+            : null;
+        })}
+      </div>
+    </>;
+  }
+  return (
+    <figure className="allocation-chart" aria-hidden="true">
+      <div className="allocation-bars">
+        {bar("Current", "current")}
+        {hasReference && bar("Reference", "reference")}
+      </div>
+      <ul className="allocation-legend">
+        {segments.map(row => <li key={row.asset}><span data-asset={row.asset} />{assetLabels[row.asset]}</li>)}
+      </ul>
+    </figure>
+  );
+}
 
 function AssetMix({ comparison, hasReference, sample }: { comparison: AssetComparison; hasReference: boolean; sample: boolean }) {
   const heading = useId();
@@ -66,37 +88,30 @@ function AssetMix({ comparison, hasReference, sample }: { comparison: AssetCompa
           {comparison.coveragePercent !== "100" && (
             <p className="field-hint">{displayedNumber(comparison.coveragePercent ?? "0").toFixed()}% classified. Unknown holdings can affect differences.</p>
           )}
-          <table className="comparison">
+          <AllocationBars rows={comparison.rows} hasReference={hasReference} />
+          <table className="comparison" aria-describedby={hasReference ? heading + "-dollars" : undefined}>
             <caption className="sr-only">{sample ? "Sample asset mix" : "Selected account asset mix"}</caption>
             <thead>
               <tr>
                 <th scope="col">Category</th>
-                <th scope="col">Current</th>
-                {hasReference && <th scope="col">Reference</th>}
+                <th scope="col" className="comparison-current">Current</th>
+                {hasReference && <th scope="col" className="comparison-reference">Reference</th>}
                 {hasReference && <th scope="col">Gap (pp)</th>}
               </tr>
             </thead>
             <tbody>
-              {comparison.rows.map((row) => {
-                const current = displayedNumber(row.currentPercent).toFixed();
-                return (
-                  <tr key={row.asset}>
-                    <th scope="row">{assetLabels[row.asset]}</th>
-                    <td>
-                      <div className="value-bar">
-                        <span>{current}%</span>
-                        <span className="bar-track" aria-hidden="true"><span style={{ width: current + "%" }} /></span>
-                      </div>
-                    </td>
-                    {hasReference && <td>{row.referencePercent === null ? "—" : row.referencePercent + "%"}</td>}
-                    {hasReference && (
-                      <td><span className="gap">{signedGap(row.differencePp)}</span>{row.directionUncertain && <small> Uncertain</small>}</td>
-                    )}
-                  </tr>
-                );
-              })}
+              {comparison.rows.map(row => (
+                <tr key={row.asset}>
+                  <th scope="row">{assetLabels[row.asset]}</th>
+                  <ComparisonValue side="current" percent={row.currentPercent} usd={row.usdValue} />
+                  {hasReference && <ComparisonValue side="reference" percent={row.referencePercent}
+                    usd={shareUsd(comparison.totalUsd, row.referencePercent)} />}
+                  {hasReference && <ComparisonGap value={row.differencePp} uncertain={row.directionUncertain} />}
+                </tr>
+              ))}
             </tbody>
           </table>
+          {hasReference && <p className="field-hint" id={heading + "-dollars"}>Reference dollars are estimated using the known portfolio total.</p>}
         </>
       )}
     </section>

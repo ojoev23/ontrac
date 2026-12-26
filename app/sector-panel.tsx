@@ -2,10 +2,9 @@ import Decimal from "decimal.js";
 import { useId, useState } from "react";
 import { assets, assetNames, sectors, sectorNames, type Change, type ClassificationView,
   type ExposureView, type Fractions, type Source, type Split } from "./exposure";
-import { amountLabel } from "./questionnaire-model";
+import { ComparisonGap, ComparisonValue, displayUsd, shareUsd } from "./comparison-display";
 
 const percent = (value: string | null) => value === null ? "—" : new Decimal(value).toDecimalPlaces(2).toFixed() + "%";
-const dollars = (value: string) => amountLabel(new Decimal(value).toDecimalPlaces(2).toFixed());
 
 export function SourceLine({ source }: { source: Source }) {
   return <span className="source-line">
@@ -25,7 +24,7 @@ export function SectorPanel({ view, hasReference }: { view: ExposureView; hasRef
     <section className="preview-detail sector-panel" aria-labelledby={heading}>
       <h2 id={heading}>Stock sectors</h2>
       {view.equity === null ? <p>No confirmed equity to break down by sector.</p> : (
-        <p>{dollars(view.equity)} confirmed equity · {percent(view.coverage)} classified by sector</p>
+        <p>{displayUsd(view.equity)} confirmed equity · {percent(view.coverage)} classified by sector</p>
       )}
       {view.benchmark.length > 0 ? (
         <p>Benchmark · 70% VTI + 30% VXUS · {view.benchmarkCoverage === null
@@ -33,23 +32,27 @@ export function SectorPanel({ view, hasReference }: { view: ExposureView; hasRef
       ) : <p>{hasReference ? "The cash-only reference has no sector target." : "No sector target for this goal."}</p>}
       {view.rows.length > 0 && <>
         {view.targetUnknown !== null && partial && <p>Observed gaps are uncertain where unknown shares could change the direction.</p>}
-        <table className="comparison sector-table">
+        <table className="comparison sector-table" aria-describedby={view.targetUnknown !== null ? heading + "-dollars" : undefined}>
           <caption className="sr-only">Share of confirmed equity by sector</caption>
-          <thead><tr><th scope="col">Sector</th><th scope="col">Current</th>
-            <th scope="col">Target</th><th scope="col">Gap (pp)</th></tr></thead>
+          <thead><tr><th scope="col">Sector</th><th scope="col" className="comparison-current">Current</th>
+            <th scope="col" className="comparison-reference">Reference</th><th scope="col">Gap (pp)</th></tr></thead>
           <tbody>
-            {view.rows.map(row => {
-              const gap = row.gap === null ? null : new Decimal(row.gap).toDecimalPlaces(2);
-              return <tr key={row.key}>
-                <th scope="row">{sectorNames[row.key]}<small>{row.usd && dollars(row.usd)}</small></th>
-                <td>{percent(row.current)}</td><td>{percent(row.target)}</td>
-                <td>{gap ? <span className="gap">{gap.gt(0) ? "+" : ""}{gap.toFixed()}</span> : "—"}
-                  {row.uncertain && <small>Uncertain</small>}</td>
-              </tr>;
-            })}
-            <tr><th scope="row">Unknown</th><td>{percent(view.unknown)}</td><td>{percent(view.targetUnknown)}</td><td>—</td></tr>
+            {view.rows.map(row => (
+              <tr key={row.key}>
+                <th scope="row">{sectorNames[row.key]}</th>
+                <ComparisonValue side="current" percent={row.current} usd={row.usd} />
+                <ComparisonValue side="reference" percent={row.target} usd={shareUsd(view.equity, row.target)} />
+                <ComparisonGap value={row.gap} uncertain={row.uncertain} />
+              </tr>
+            ))}
+            <tr><th scope="row">Unknown</th>
+              <ComparisonValue side="current" percent={view.unknown} usd={shareUsd(view.equity, view.unknown)} />
+              <ComparisonValue side="reference" percent={view.targetUnknown} usd={shareUsd(view.equity, view.targetUnknown)} />
+              <td>—</td>
+            </tr>
           </tbody>
         </table>
+        {view.targetUnknown !== null && <p id={heading + "-dollars"}>Reference dollars are estimated using the current confirmed equity total.</p>}
       </>}
       {(view.portfolio.length > 0 || view.benchmark.length > 0) && <details className="account-evidence">
         <summary>Sector sources and dates</summary>
