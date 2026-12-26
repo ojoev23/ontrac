@@ -335,11 +335,11 @@ li[data-state="done"] .step-number { background: #e6efe3; border-color: #e6efe3;
 .portfolio-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
 .portfolio-actions .text-button { display: inline-flex; align-items: center; }
 .history-nav { margin: 0 0 15px; }
-.saved-analyses > .preview { margin: 18px 0; }
+.saved-goals > .preview { margin: 18px 0; }
 .saved-list { list-style: none; padding: 0; margin-top: 12px; }
 .saved-list li { padding: 8px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .saved-list span { display: block; color: var(--muted); font-size: .8rem; }
-.analysis-name { max-width: 100%; padding: 9px; border: 1px solid var(--line-strong); border-radius: 6px; }
+.saved-goal-name { max-width: 100%; padding: 9px; border: 1px solid var(--line-strong); border-radius: 6px; }
 .account-list { display: grid; gap: 8px; margin-top: 12px; }
 .account-evidence { border-top: 1px solid var(--line); padding: 10px 0; font-size: .88rem; }
 .account-evidence summary { cursor: pointer; font-weight: 650; }
@@ -405,3 +405,9 @@ button:disabled { cursor: default; opacity: .6; }
   .workspace { padding-inline: 10px; }
   .primary-button, .back-button { padding-inline: 10px; }
 }
+
+.goal-dialog .delete-account { background: #962f28; color: white; }
+.goal-dialog .delete-account:hover { background: #74241e; }
+.goal-dialog .field-error { color: #962f28; }
+.preview-detail .checkbox-label a { text-decoration: underline; }
+.saved-goals .saved-list button { white-space: normal; text-align: left; }

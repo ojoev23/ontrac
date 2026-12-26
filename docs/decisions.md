@@ -30,7 +30,11 @@ Target **$0 for the demo**. SnapTrade Test OAuth supplies account data. TickerIn
 
 Use Next.js, React and TypeScript on Vercel, with Supabase Postgres for storage. Keep data access on the server and allocation math in a module that can be tested on its own. [Next.js](https://nextjs.org/docs/app/getting-started/installation) · [Vercel Node 24](https://vercel.com/changelog/node-js-24-lts-is-now-generally-available-for-builds-and-functions) · [Supabase connections](https://supabase.com/docs/guides/database/connecting-to-postgres)
 
-Record later approvals here with the date, reason, source, version and milestone. Keep prior versions for saved analyses.
+## M5 privacy revision · December 25, 2026
+
+The user chose a fresh start and automatic refresh on open. [Migration 004](../db/migrations/004_privacy.sql) removes historical analyses and draft comparisons. Keep active answers and user corrections. Saved goals retain inputs. Opening a goal requests current data, so results can change.
+
+The [developer terms](https://snaptrade.com/developer-terms-of-use) restrict storing market data. Keep comparisons in memory. Record explicit [end-user consent](https://snaptrade.com/terms-and-conditions) after verified sign-in. Follow the [OAuth revocation flow](https://docs.snaptrade.com/docs/oauth-apps) before account deletion. Review consent evidence retention and backup expiry before release.
 
 <details>
 <summary>Supporting sources and tradeoffs</summary>

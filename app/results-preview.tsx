@@ -4,7 +4,7 @@ import type { AllocationResult, SelectedAllocation } from "./allocation";
 import { compareAssets, type Asset, type AssetComparison } from "./asset-comparison";
 import { dateLabel, type QuestionStep } from "./questionnaire-model";
 import { testHoldings } from "./test-holdings";
-import type { AccountTotals, PortfolioResults, SavedView } from "./snaptrade-contract";
+import type { AccountTotals, PortfolioResults } from "./snaptrade-contract";
 import { PositionClassification, SectorPanel, type EditClassification } from "./sector-panel";
 import { ComparisonGap, ComparisonValue, displayUsd, shareUsd } from "./comparison-display";
 
@@ -118,7 +118,7 @@ function AssetMix({ comparison, hasReference, sample }: { comparison: AssetCompa
   );
 }
 
-function ReferenceExplanation({ allocation, assumptions }: { allocation: SelectedAllocation; assumptions?: readonly string[] }) {
+function ReferenceExplanation({ allocation }: { allocation: SelectedAllocation }) {
   const heading = useId();
   return (
     <section className="preview-detail" aria-labelledby={heading}>
@@ -136,7 +136,7 @@ function ReferenceExplanation({ allocation, assumptions }: { allocation: Selecte
           </div>
         ))}
       </dl>
-      <p>{assumptions?.slice(1).join(" ") ?? "Monthly contributions and target amounts are goal details. The mix uses timing, risk preference, and ability to absorb a loss."}</p>
+      <p>Monthly contributions and target amounts are goal details. The mix uses timing, risk preference, and ability to absorb a loss.</p>
       <p>Calculated {dateLabel(allocation.analysisDate)} · {allocation.version}</p>
     </section>
   );
@@ -175,12 +175,11 @@ function AccountEvidence({ account, save }: { account: AccountTotals; save?: Edi
   );
 }
 
-export function ResultsPreview({ allocation, edit, portfolio, saveClassification, archived }: {
+export function ResultsPreview({ allocation, edit, portfolio, saveClassification }: {
   allocation: AllocationResult;
   edit?: (step: QuestionStep) => void;
   portfolio?: PortfolioResults;
   saveClassification?: EditClassification;
-  archived?: Pick<SavedView, "savedAt" | "assumptions">;
 }) {
   const headingId = useId();
   const hasReference = allocation.status === "selected";
@@ -188,15 +187,13 @@ export function ResultsPreview({ allocation, edit, portfolio, saveClassification
   return (
     <div className="preview">
       <aside className="sample-notice">
-        <span>{archived ? "Saved snapshot" : portfolio ? "SnapTrade" : "Test data"}</span>
-        <p>{archived && portfolio
-          ? "Saved " + new Date(archived.savedAt).toLocaleString() + " · Holdings fetched " + new Date(portfolio.fetchedAt).toLocaleString()
-          : portfolio ? "Fetched " + new Date(portfolio.fetchedAt).toLocaleString() + ". Brokerage data may be cached."
+        <span>{portfolio ? "SnapTrade" : "Test data"}</span>
+        <p>{portfolio ? "Fetched " + new Date(portfolio.fetchedAt).toLocaleString() + ". Brokerage data may be cached."
           : hasReference ? "Current weights use sample holdings. The reference uses your answers." : "Current weights use sample holdings."}</p>
       </aside>
       <AssetMix comparison={comparison} hasReference={hasReference} sample={!portfolio} />
       {portfolio?.exposure && <SectorPanel view={portfolio.exposure} hasReference={hasReference} />}
-      {hasReference ? <ReferenceExplanation allocation={allocation} assumptions={archived?.assumptions} /> : (
+      {hasReference ? <ReferenceExplanation allocation={allocation} /> : (
         <aside className="review-note" aria-labelledby={headingId + "-reference"}>
           <h2 id={headingId + "-reference"}>Reference unavailable</h2>
           <p>{allocation.reason}</p>
@@ -206,7 +203,7 @@ export function ResultsPreview({ allocation, edit, portfolio, saveClassification
       {portfolio && (
         <section className="preview-detail" aria-labelledby={headingId + "-accounts"}>
           <h2 id={headingId + "-accounts"}>Account totals and holdings</h2>
-          <p>{archived ? "Classifications and values from the saved comparison."
+          <p>{!saveClassification ? "Open an account to review its latest holdings. Edit a copy to make corrections."
             : portfolio.correctionsAvailable ? "Open an account to review or correct classifications."
             : "Apply the M4 database migration to enable corrections and caching."}</p>
           {portfolio.accounts.map((account) => <AccountEvidence key={account.id} account={account} save={saveClassification} />)}

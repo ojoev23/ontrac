@@ -2,7 +2,6 @@ import type { AssetComparison } from "./asset-comparison";
 import type { ClassificationView, ExposureView } from "./exposure";
 import type { Draft } from "./questionnaire-model";
 import type { AllocationResult } from "./allocation";
-import type { Classification, Correction, Source } from "./exposure";
 
 export type StoredDraft = { id: string; revision: number; draft: Draft; selectedAccountIds: string[] };
 export type SessionView =
@@ -52,33 +51,9 @@ export type PortfolioResults = {
 
 export type PortfolioView = PortfolioResults & { draft: StoredDraft; reference?: AllocationResult };
 
-export type SavedSummary = { id: string; title: string; analysisDate: string; savedAt: string };
-export type SavedView = SavedSummary & {
-  reference: AllocationResult; portfolio: PortfolioResults; answers: Draft["answers"];
-  assumptions: readonly string[];
-};
-
-export type HoldingEvidence = {
-  rowId: string;
-  kind: string;
-  ticker: string | null;
-  exchange: string | null;
-  figi: string | null;
-  brokerInstrumentId: string | null;
-  currency: string | null;
-  quantity: string | null;
-  price: string | null;
-  amount: string | null;
-  usdValue: string | null;
-  providerMarketValue: string | null;
-  sourceAsOf: string | null;
-  priceAsOf: string | null;
-  method: PositionView["method"];
-  missingReason: string | null;
-  cashEquivalentInBalance: boolean;
-  unsupported: boolean;
-  effectiveClassification: Classification | null;
-  importedClassification: Classification | null;
-  correction: Correction | null;
-  source: Source | null;
+export type SavedSummary = { id: string; title: string; savedAt: string };
+export type SavedView = {
+  answers: Draft["answers"];
+  reference: AllocationResult;
+  portfolio: PortfolioResults | null;
 };

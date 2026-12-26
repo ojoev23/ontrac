@@ -9,9 +9,10 @@ import {
   type Answers, type Draft, type Errors, type Goal, type Step,
 } from "./questionnaire-model";
 import { ResultsPreview } from "./results-preview";
-import { SavedAnalyses } from "./saved-analyses";
+import { SavedGoals } from "./saved-goals";
+import { AccountSettings } from "./account-settings";
 import { snaptradeRequest } from "./snaptrade-client";
-import type { SavedView, SessionView, StoredDraft } from "./snaptrade-contract";
+import type { SavedSummary, SavedView, SessionView, StoredDraft } from "./snaptrade-contract";
 
 const steps = ["goal", "timing", "risk", "review"] as const;
 
@@ -98,7 +99,7 @@ export function Questionnaire() {
     }
   }, [step, showHistory, session?.draft?.id]);
 
-  async function beginGoal(from?: SavedView) {
+  async function beginGoal(from?: SavedSummary, view?: SavedView) {
     if (!session?.draft || saving) return;
     setSaving(true);
     setSaveError(null);
@@ -108,7 +109,7 @@ export function Questionnaire() {
       });
       focusHeading.current = true;
       setAttempted(false);
-      setPriorReference(from?.reference ?? null);
+      setPriorReference(view?.reference ?? null);
       setResultReference(null);
       setSession({ ...session, draft: next });
       setDraft(next.draft);
@@ -239,18 +240,19 @@ export function Questionnaire() {
           </p>
         </aside>
         <div className="main-column">
-          {session?.draft && <nav className="portfolio-actions history-nav" aria-label="Analyses">
+          {session?.draft && <nav className="portfolio-actions history-nav" aria-label="Goals and account">
             <button type="button" className="back-button" disabled={saving} onClick={() => {
               if (showHistory) focusHeading.current = true;
               setSaveError(null);
               setShowHistory(!showHistory);
-            }}>{showHistory ? "Current goal" : "Saved analyses"}</button>
+            }}>{showHistory ? "Current goal" : "Saved goals"}</button>
             <button type="button" className="back-button" disabled={saving} onClick={() => void beginGoal()}>Start a new goal</button>
+            <AccountSettings draftId={session.draft.id} />
           </nav>}
-          {showHistory && <SavedAnalyses switching={saving} close={() => {
+          {showHistory && <SavedGoals switching={saving} close={() => {
             focusHeading.current = true;
             setShowHistory(false);
-          }} fork={view => void beginGoal(view)} />}
+          }} fork={(goal, view) => void beginGoal(goal, view)} />}
           {showHistory && saveError && <p className="field-error" role="alert">{saveError}</p>}
           <div hidden={showHistory}>
           <div className="page-heading">

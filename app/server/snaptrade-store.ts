@@ -1,4 +1,5 @@
 import "server-only";
+import { termsUrl, termsVersion } from "../snaptrade-terms";
 import type { PoolClient } from "pg";
 import { draftSchema, type Draft } from "../questionnaire-model";
 import type { SessionView, StoredDraft } from "../snaptrade-contract";
@@ -12,8 +13,8 @@ export const sessionSeconds = 7 * 24 * 60 * 60;
 
 export type Session = { digest: string; userId: string | null };
 export type Owner = { digest: string; userId: string };
-type AttemptSecrets = { nonce: string; codeVerifier: string };
-type Attempt = AttemptSecrets & { draft: Draft | null };
+type Attempt = { nonce: string; codeVerifier: string; draft: Draft | null };
+type AttemptSecrets = Omit<Attempt, "draft"> & { termsVersion: string; acceptedAt: string };
 type DraftRow = { id: string; revision: number; draft: unknown; selected_account_ids: string[] };
 type Connection = {
   id: string; encrypted_tokens: string | null; key_version: string; token_version: string;
@@ -37,6 +38,13 @@ function storedDraft(row: DraftRow): StoredDraft {
   return { id: row.id, revision: row.revision, draft: draftSchema.parse(row.draft), selectedAccountIds: row.selected_account_ids };
 }
 
+async function hasConsent(db: PoolClient, userId: string) {
+  await db.query("select set_config('ontrac.owner', $1, true)", [userId]);
+  const result = await db.query(
+    "select 1 from ontrac.snaptrade_consents where user_id=$1 and terms_version=$2 limit 1", [userId, termsVersion]);
+  return !!result.rowCount;
+}
+
 export async function sessionView(config: Config, session: Session | null): Promise<SessionView> {
   if (!session?.userId) return { status: "disconnected", draft: null };
   const result = await database(config).query<DraftRow & { status: Connection["status"] | null }>(
@@ -46,13 +54,18 @@ export async function sessionView(config: Config, session: Session | null): Prom
      where s.digest = $1 and s.user_id = $2 and s.expires_at > now()`, [session.digest, session.userId]);
   const row = result.rows[0];
   if (!row) return { status: "disconnected", draft: null };
-  return { status: row.status === "active" || row.status === "refreshing" ? "connected" : "reauthorize", draft: storedDraft(row) };
+  const userId = session.userId;
+  const connected = (row.status === "active" || row.status === "refreshing")
+    && await transaction(config, db => hasConsent(db, userId));
+  return { status: connected ? "connected" : "reauthorize", draft: storedDraft(row) };
 }
 
 export async function saveAttempt(config: Config, session: Session | null, state: string, attempt: Attempt) {
   const cookie = session ? null : randomSecret();
   const sessionDigest = session?.digest ?? digest(cookie!);
   await transaction(config, async (db) => {
+    // Stop before redirecting a user if a pre-privacy database cannot record consent.
+    await db.query("select 1 from ontrac.snaptrade_consents limit 0");
     await db.query("delete from ontrac.sessions where expires_at <= now()");
     if (cookie) await db.query(
       "insert into ontrac.sessions(digest, expires_at) values($1, now() + interval '10 minutes')",
@@ -64,13 +77,13 @@ export async function saveAttempt(config: Config, session: Session | null, state
        encrypted_attempt = excluded.encrypted_attempt, key_version = excluded.key_version,
        draft = excluded.draft, expires_at = excluded.expires_at, consumed_at = null, created_at = now()`,
       [sessionDigest, digest(state), seal(config, "attempt:" + sessionDigest, {
-        nonce: attempt.nonce, codeVerifier: attempt.codeVerifier,
+        nonce: attempt.nonce, codeVerifier: attempt.codeVerifier, termsVersion, acceptedAt: new Date().toISOString(),
       }), config.keyVersion, attempt.draft]);
   });
   return cookie;
 }
 
-export async function consumeAttempt(config: Config, sessionDigest: string, state: string): Promise<Attempt | null> {
+export async function consumeAttempt(config: Config, sessionDigest: string, state: string): Promise<(Attempt & AttemptSecrets) | null> {
   const result = await database(config).query<{ encrypted_attempt: string; key_version: string; draft: unknown }>(
     `update ontrac.oauth_attempts a set consumed_at = now()
      from ontrac.sessions s
@@ -79,8 +92,10 @@ export async function consumeAttempt(config: Config, sessionDigest: string, stat
      returning a.encrypted_attempt, a.key_version, a.draft`, [sessionDigest, digest(state)]);
   const row = result.rows[0];
   if (!row) return null;
+  const secrets = unseal<AttemptSecrets>(config, "attempt:" + sessionDigest, row.key_version, row.encrypted_attempt);
+  if (secrets.termsVersion !== termsVersion || !secrets.acceptedAt) return null;
   return {
-    ...unseal<AttemptSecrets>(config, "attempt:" + sessionDigest, row.key_version, row.encrypted_attempt),
+    ...secrets,
     draft: row.draft === null ? null : draftSchema.parse(row.draft),
   };
 }
@@ -111,7 +126,7 @@ async function writeGrant(db: PoolClient, config: Config, userId: string, grant:
 }
 
 export async function installAuthorization(
-  config: Config, sessionDigest: string, identity: { issuer: string; subject: string }, grant: Grant, draft: Draft | null,
+  config: Config, sessionDigest: string, identity: { issuer: string; subject: string }, grant: Grant, draft: Draft | null, acceptedAt: string,
 ) {
   const cookie = randomSecret();
   await transaction(config, async (db) => {
@@ -138,6 +153,10 @@ export async function installAuthorization(
       await oauth(config).revokeToken({ token: tokens.refreshToken, tokenTypeHint: "refresh_token" });
     }
     await writeGrant(db, config, userId, grant);
+    await db.query("select set_config('ontrac.owner', $1, true)", [userId]);
+    await db.query(
+      "insert into ontrac.snaptrade_consents(user_id, terms_version, terms_url, accepted_at) values($1,$2,$3,$4)",
+      [userId, termsVersion, termsUrl, acceptedAt]);
     await db.query("update ontrac.accounts set listed = false, updated_at = now() where user_id = $1", [userId]);
 
     if (!session.user_id && draft) {
@@ -146,7 +165,7 @@ export async function installAuthorization(
         `insert into ontrac.goal_drafts(user_id, questionnaire_version, goal_type, draft)
          values($1, $2, $3, $4) on conflict(user_id) where is_active do update set draft = excluded.draft,
          goal_type = excluded.goal_type, questionnaire_version = excluded.questionnaire_version,
-         selected_account_ids = '{}', latest_comparison = null, revision = ontrac.goal_drafts.revision + 1, updated_at = now()`,
+         selected_account_ids = '{}', compared = false, revision = ontrac.goal_drafts.revision + 1, updated_at = now()`,
         [userId, draft.version, draft.answers.goal_type, draft]);
     }
     await db.query("delete from ontrac.sessions where digest = $1", [sessionDigest]);
@@ -160,7 +179,7 @@ export async function installAuthorization(
 export async function updateDraft(config: Config, owner: Owner, id: string, revision: number, draft: Draft) {
   const result = await database(config).query<DraftRow>(
     `update ontrac.goal_drafts d set draft = $4, questionnaire_version = $5, goal_type = $6,
-       revision = revision + 1, latest_comparison = null, updated_at = now()
+       revision = revision + 1, compared = false, updated_at = now()
      where d.user_id = $1 and d.id = $2 and d.revision = $3 and d.is_active
        and exists (select 1 from ontrac.sessions s where s.user_id = d.user_id and digest = $7 and expires_at > now())
      returning ${draftFields}`,
@@ -180,7 +199,7 @@ export async function readDraft(config: Config, owner: Owner, id: string, revisi
 
 export async function saveSelection(db: PoolClient, owner: Owner, id: string, revision: number, accountIds: string[], tokenVersion: string) {
   const result = await db.query<DraftRow>(
-    `update ontrac.goal_drafts d set selected_account_ids = $4, revision = revision + 1, updated_at = now()
+    `update ontrac.goal_drafts d set selected_account_ids = $4, compared = true, revision = revision + 1, updated_at = now()
      where d.user_id = $1 and d.id = $2 and d.revision = $3 and d.is_active
        and exists (select 1 from ontrac.sessions s where s.user_id = d.user_id and digest = $5 and expires_at > now())
        and exists (select 1 from ontrac.oauth_connections c where c.user_id = d.user_id and c.status = 'active' and token_version = $6)
@@ -194,7 +213,8 @@ export async function getAccess(config: Config, owner: Owner, rejectedVersion?: 
     const row = await lockConnection(db, owner.userId);
     const session = await db.query(
       "select 1 from ontrac.sessions where digest = $1 and user_id = $2 and expires_at > now()", [owner.digest, owner.userId]);
-    if (!session.rowCount || !row?.encrypted_tokens || row.status === "reauthorize" || row.status === "revoked") {
+    if (!session.rowCount || !row?.encrypted_tokens || row.status === "reauthorize" || row.status === "revoked"
+      || !await hasConsent(db, owner.userId)) {
       return { kind: "reauthorize" } as const;
     }
     if (row.status === "refreshing") {
@@ -240,24 +260,41 @@ export async function getAccess(config: Config, owner: Owner, rejectedVersion?: 
   return { accessToken: grant.accessToken, version: result.rows[0].token_version };
 }
 
-export async function disconnect(config: Config, owner: Owner) {
+export async function disconnect(config: Config, owner: Owner, deleteForDraft?: string) {
   await transaction(config, async (db) => {
     const row = await lockConnection(db, owner.userId);
     const session = await db.query(
       "select 1 from ontrac.sessions where digest = $1 and user_id = $2 and expires_at > now()", [owner.digest, owner.userId]);
     if (!session.rowCount) throw new Problem(401, "Your session expired.");
+    if (deleteForDraft) {
+      // Also bind confirmation to the account shown in this tab, in case the cookie changed.
+      const current = await db.query(
+        "select 1 from ontrac.goal_drafts where id=$1 and user_id=$2 and is_active for update",
+        [deleteForDraft, owner.userId]);
+      if (!current.rowCount) throw new Problem(409, "The current account or goal changed. Reload before deleting.");
+    }
     if (row?.status === "refreshing" && Date.now() - row.updated_at.getTime() < 30_000) {
       throw new Problem(409, "SnapTrade is refreshing. Try disconnecting in a moment.");
     }
     if (row?.encrypted_tokens) {
       const pair = tokensFor(config, owner.userId, row);
-      await oauth(config).revokeToken({ token: pair.refreshToken, tokenTypeHint: "refresh_token" });
+      try {
+        await oauth(config).revokeToken({ token: pair.refreshToken, tokenTypeHint: "refresh_token" });
+      } catch {
+        throw new Problem(503, "SnapTrade access could not be revoked. Your account is unchanged. Please retry.");
+      }
       await db.query(
         "update ontrac.oauth_connections set encrypted_tokens = null, status = 'revoked', revoked_at = now(), updated_at = now() where user_id = $1",
         [owner.userId]);
     }
+    if (deleteForDraft) {
+      // All owned rows, including sessions and their pending OAuth attempts, cascade.
+      const deleted = await db.query("delete from ontrac.users where id=$1", [owner.userId]);
+      if (!deleted.rowCount) throw new Problem(409, "Account unavailable. Reload and retry.");
+      return;
+    }
     await db.query("delete from ontrac.accounts where user_id = $1", [owner.userId]);
-    await db.query("update ontrac.goal_drafts set selected_account_ids = '{}', latest_comparison = null, revision = revision + 1, updated_at = now() where user_id = $1", [owner.userId]);
+    await db.query("update ontrac.goal_drafts set selected_account_ids = '{}', compared = false, revision = revision + 1, updated_at = now() where user_id = $1", [owner.userId]);
   });
 }
 

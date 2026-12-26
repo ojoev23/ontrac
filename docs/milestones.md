@@ -1,6 +1,6 @@
 # Ontrac milestones
 
-**M5 is ready for review.** The M5 migration is installed on the development Supabase project.
+**M5 privacy revision passes locally.** Migration 004 and connected review remain open.
 
 [Specification](spec.md) · [Six decisions](decisions.md) · [Original build plan](https://chatgpt.com/space/page_2a4c8c571c54819183e45ed3a663ec50) · [Original specification](https://chatgpt.com/space/page_b864cea1d8248191b44ebb82e1fa0ec9)
 
@@ -11,7 +11,7 @@
 | M2 | Allocation and comparison math | **Accepted** |
 | M3 | Live SnapTrade accounts and holdings | **Accepted** |
 | M4 | Sector coverage and corrections | **Accepted** |
-| M5 | Saved analyses | **Ready for review** |
+| M5 | Saved goals, consent and account deletion | Live migration pending |
 | M6 | Deployed app and reviewer access | Pending |
 
 Review milestones in order. Mark **Accepted** after explicit approval. Record blockers and evidence here. M1 and M2 can use internal test data.
@@ -60,20 +60,21 @@ Review milestones in order. Mark **Accepted** after explicit approval. Record bl
 - [ ] Compare a connected account in the signed-in browser. Record portfolio coverage and any missing or ambiguous holding, then verify a correction survives refresh and reset restores the import.
 - [x] User reviewed and accepted M4.
 
-### M5. Saved analyses
+### M5. Saved goals and privacy
 
-- [x] **77 tests passed** on PostgreSQL 16 with provider fixtures. Verified immutable snapshots across answer edits, changed holdings, classification reset, and disconnect. Opening a snapshot made no provider calls. A second user could not list, open, edit a copy of, or delete someone else’s analysis.
-- [x] **8 Chrome tests passed.** Covered saving by name, reopening, editing a copy, starting a blank goal, retaining saved history, and the order of asset mix, stock sectors, and explanation. Type check and production build passed on Node 24.
-- [x] Applied the migration twice on a disposable PostgreSQL database. An existing draft kept its ID and revision and remained active.
-- [x] Verified the [M5 migration](../db/migrations/003_saved_analyses.sql) on Supabase. Both draft columns and the owner policy are in place. The app can read, insert and delete saved analyses, and has no update permission.
-- [ ] Review save, reopen and edit a copy with a connected account.
+- [x] Replaced historical analyses with saved answers and account selections. Opening a goal loads current values.
+- [x] Tested [004](../db/migrations/004_privacy.sql) twice on local PostgreSQL 16. Old analyses and draft comparisons were removed. Active answers, corrections and new goals survived.
+- [x] 79 unit and database tests with simulated providers. Checked owner isolation, current consent, revised data, missing accounts, revocation failure and deletion across sessions.
+- [x] 9 Chrome tests with fixtures, including retry, mobile deletion and copy editing. Type check and production build passed on Node 24.
+- [ ] [Run 004 in Supabase](snaptrade-setup.md#upgrade-an-existing-m5-project) and verify the old storage is gone. Read-only preflight found one draft comparison. The dashboard was unavailable to the agent.
+- [ ] Reconnect with current consent. Save and reopen a live goal. Use a disposable identity for deletion tests.
 
 ### M6. Deployment
 
-- [ ] Review SnapTrade requirements and US advice obligations with appropriate expertise before release. Check hosting eligibility and database availability.
+- [ ] Review SnapTrade terms, consent evidence retention, backup expiry, privacy notices and US advice obligations before release. Check hosting eligibility and database availability.
 - [ ] Deploy over HTTPS. Verify the registered callback, reviewer capacity within the Test app limit and the full flow in a fresh session.
 - [ ] Repeat key calculations, account and privacy checks, saved history and recovery. Try mobile, desktop and keyboard use.
-- [ ] Demo a goal from account connection to saved results. Show a change that moves the mix and one that leaves it unchanged. Review the URL, description, methodology and limitations. Submit only when directed.
+- [ ] Demo a goal from account connection to reopening a saved goal. Show a change that moves the mix and one that leaves it unchanged. Review the URL, description, methodology and limitations. Submit only when directed.
 
 </details>
 

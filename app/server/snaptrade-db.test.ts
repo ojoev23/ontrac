@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { GET, POST } from "../api/snaptrade/route";
 import { GET as callback } from "../oauth/snaptrade/callback/route";
 import { restoreDraft } from "../questionnaire-model";
+import { termsVersion, termsUrl } from "../snaptrade-terms";
 import { single } from "../exposure";
 import { configuration, database, transaction } from "./config";
 import { findSession, getAccess, sessionCookie, cookieDigest } from "./snaptrade-store";
@@ -57,7 +58,7 @@ function returnedCookie(response: Response) {
 }
 
 async function start() {
-  const response = await POST(request({ action: "connect", draft }));
+  const response = await POST(request({ action: "connect", draft, accepted: true, termsVersion }));
   expect(response.status).toBe(200);
   const cookie = response.headers.get("set-cookie")!;
   for (const attribute of ["Path=/", "HttpOnly", "Secure", "SameSite=lax"]) {
@@ -88,6 +89,13 @@ function grant(label: string) {
     accessToken: "access-" + label, refreshToken: "refresh-" + label, expiresIn: 3600,
     tokenType: "Bearer", scope: "openid read", raw: { fixtureSubject: unique + ":" + label },
   };
+}
+
+function expireFixtureCache() {
+  return database(configuration()!).query(
+    `update ontrac.instrument_classifications set retrieved_at=now()-interval '2 days',
+     classification=jsonb_set(classification,'{fetched}',to_jsonb((now()-interval '2 days')::text))
+     where instrument_key in ('fund/vti','fund/vxus','sec/test')`);
 }
 
 function providerAccount(id: string) {
@@ -151,13 +159,38 @@ describe.skipIf(!databaseUrl)("SnapTrade handlers with private PostgreSQL and pr
   });
 
   it("rejects a foreign origin, validates state before exchange, and consumes a denied attempt once", async () => {
-    expect((await POST(request({ action: "connect", draft }, undefined, "https://other.example"))).status).toBe(403);
+    expect((await POST(request({ action: "connect", draft, accepted: true, termsVersion }, undefined, "https://other.example"))).status).toBe(403);
     const attempt = await start();
     const calls = provider.exchange.mock.calls.length;
     expect((await finish(attempt.cookie, { state: "wrong", code: "ignored" })).headers.get("location")).toBe("/?snaptrade=error");
     expect((await finish(attempt.cookie, { state: attempt.state, error: "access_denied" })).headers.get("location")).toBe("/?snaptrade=denied");
     expect((await finish(attempt.cookie, { state: attempt.state, code: "ignored" })).headers.get("location")).toBe("/?snaptrade=error");
     expect(provider.exchange).toHaveBeenCalledTimes(calls);
+  });
+
+  it("requires explicit current consent and records it only on a verified connection", async () => {
+    for (const data of [{}, { accepted: false, termsVersion }, { accepted: true, termsVersion: "old" }]) {
+      expect((await POST(request({ action: "connect", draft, ...data }))).status).toBe(400);
+    }
+    const who = await authorize("consent");
+    const config = configuration()!;
+    const session = await findSession(config, cookieDigest(who.cookie.split("=")[1]));
+    await transaction(config, async db => {
+      await db.query("select set_config('ontrac.owner', $1, true)", [session!.userId]);
+      const result = await db.query("select terms_version, terms_url, accepted_at <= verified_at as timely from ontrac.snaptrade_consents");
+      expect(result.rows).toEqual([{ terms_version: termsVersion, terms_url: termsUrl, timely: true }]);
+    });
+    // A pre-migration user has an active grant but no acceptance record.
+    const db = database(config);
+    const legacy = (await db.query("insert into ontrac.users(oidc_issuer,oidc_subject) values('fixture',$1) returning id", [randomUUID()])).rows[0].id;
+    await db.query("update ontrac.oauth_connections set user_id=$1 where user_id=$2", [legacy, session!.userId]);
+    await db.query("update ontrac.goal_drafts set user_id=$1 where user_id=$2", [legacy, session!.userId]);
+    await db.query("update ontrac.sessions set user_id=$1 where user_id=$2", [legacy, session!.userId]);
+    expect((await (await GET(request(undefined, who.cookie))).json()).status).toBe("reauthorize");
+    const reads = provider.read.mock.calls.length;
+    expect((await POST(request({ action: "accounts" }, who.cookie))).status).toBe(401);
+    expect(provider.read).toHaveBeenCalledTimes(reads);
+    await db.query("delete from ontrac.users where id=any($1::uuid[])", [[legacy, session!.userId]]);
   });
 
   it("preserves the draft, scopes catalog and comparisons to the owner, and updates selected totals", async () => {
@@ -177,6 +210,7 @@ describe.skipIf(!databaseUrl)("SnapTrade handlers with private PostgreSQL and pr
     expect((await POST(request({ ...selection, accountIds: [aList.accounts[0].id] }, b.cookie))).status).toBe(409);
     expect((await POST(request({ ...selection, accountIds: [aList.accounts[0].id] }))).status).toBe(401);
     expect(provider.read).toHaveBeenCalledTimes(apiCalls);
+    await expireFixtureCache();
     const full = await (await POST(request({
       ...selection, accountIds: aList.accounts.map((item: { id: string }) => item.id),
     }, a.cookie))).json();
@@ -217,7 +251,7 @@ describe.skipIf(!databaseUrl)("SnapTrade handlers with private PostgreSQL and pr
     const refreshed = await (await run(first)).json();
     expect(refreshed.accounts[0].positions[0].classification).toMatchObject({ correction, source: { cached: true } });
     expect((await (await run(first, { key, correction: null })).json()).exposure.equity).toBe("200");
-    await database(configuration()!).query("update ontrac.instrument_classifications set retrieved_at=now()-interval '2 days', classification=jsonb_set(classification,'{fetched}',to_jsonb((now()-interval '2 days')::text))");
+    await expireFixtureCache();
     await vi.mocked(fetch).withImplementation(async () => { throw new Error("Offline"); }, async () => {
       const offline = await (await run(first)).json();
       expect(offline.accounts[0].positions[0].classification.source).toMatchObject({ cached: true, issue: expect.stringContaining("Refresh failed") });
@@ -225,13 +259,13 @@ describe.skipIf(!databaseUrl)("SnapTrade handlers with private PostgreSQL and pr
     });
   });
 
-  it("keeps saved results frozen across edits, new goals, refresh and reset, with owner-only access", async () => {
+  it("stores only goal inputs and fetches new owner-scoped results after edits, refresh and reset", async () => {
     const a = await authorize("owner-history");
     const b = await authorize("owner-other-history");
     const own = (action: Record<string, unknown>) => POST(request(action, a.cookie));
     const draftKey = (draft: { id: string; revision: number }) => ({ draftId: draft.id, revision: draft.revision });
     const save = (draft: { id: string; revision: number }, title: string, requestId = randomUUID()) =>
-      own({ action: "save-analysis", ...draftKey(draft), title, requestId });
+      own({ action: "save-goal", ...draftKey(draft), title, requestId });
     const { accounts } = await (await own({ action: "accounts" })).json();
     const compare = async (draft: { id: string; revision: number }, change?: unknown, date = "2026-12-19") => {
       const response = await own({ action: "compare", ...draftKey(draft), accountIds: [accounts[0].id], analysisDate: date, change });
@@ -239,7 +273,7 @@ describe.skipIf(!databaseUrl)("SnapTrade handlers with private PostgreSQL and pr
       return response.json();
     };
     expect((await save(a.view.draft, "No comparison yet")).status).toBe(409);
-    expect((await own({ action: "save-analysis", ...draftKey(a.view.draft), title: " ", requestId: randomUUID() })).status).toBe(400);
+    expect((await own({ action: "save-goal", ...draftKey(a.view.draft), title: " ", requestId: randomUUID() })).status).toBe(400);
     const first = await compare(a.view.draft);
     const key = first.accounts[0].positions[0].classification.key;
     const correction = { assets: single("stocks"), sectors: { health_care: "1" } };
@@ -248,39 +282,37 @@ describe.skipIf(!databaseUrl)("SnapTrade handlers with private PostgreSQL and pr
     const requestId = randomUUID();
     const saved = await (await save(corrected.draft, "Original plan", requestId)).json();
     expect((await (await save(corrected.draft, "Original plan", requestId)).json()).id).toBe(saved.id);
-    const open = { action: "open-analysis", id: saved.id };
+    const open = { action: "open-goal", id: saved.id, analysisDate: "2026-12-19" };
     const original = await (await own(open)).json();
     expect(original).toMatchObject({
-      title: "Original plan", analysisDate: "2026-12-19", reference: { model_id: "S50", version: "allocation-v1.0" },
+      reference: { analysisDate: "2026-12-19", model_id: "S50", version: "allocation-v1.0" },
       portfolio: { comparison: { totalUsd: "220" }, accounts: [{ positions: [{ classification: { correction } }, {}] }] },
     });
     expect((await POST(request(open, b.cookie))).status).toBe(404);
     expect((await POST(request(open))).status).toBe(401);
-    expect((await POST(request({ action: "delete-analysis", id: saved.id }, b.cookie))).status).toBe(404);
+    expect((await POST(request({ action: "delete-goal", id: saved.id }, b.cookie))).status).toBe(404);
     expect((await POST(request({ action: "new-draft", ...draftKey(b.view.draft), from: saved.id }, b.cookie))).status).toBe(404);
-    expect((await (await POST(request({ action: "list-analyses" }, b.cookie))).json()).items).toEqual([]);
+    expect((await (await POST(request({ action: "list-goals" }, b.cookie))).json()).items).toEqual([]);
     const db = database(configuration()!);
-    expect((await db.query("select count(*)::int as visible, has_table_privilege('ontrac.saved_analyses','update') as mutable from ontrac.saved_analyses")).rows[0])
+    expect((await db.query("select count(*)::int as visible, has_table_privilege('ontrac.saved_goals','update') as mutable from ontrac.saved_goals")).rows[0])
       .toEqual({ visible: 0, mutable: false });
     const owner = await findSession(configuration()!, cookieDigest(a.cookie.slice(sessionCookie.length + 1)));
-    const frozen = await transaction(configuration()!, async client => {
+    const stored = await transaction(configuration()!, async client => {
       await client.query("select set_config('ontrac.owner', $1, true)", [owner!.userId]);
-      return (await client.query("select snapshot from ontrac.saved_analyses where id=$1", [saved.id])).rows[0].snapshot;
+      return (await client.query("select * from ontrac.saved_goals where id=$1", [saved.id])).rows[0];
     });
-    expect(frozen).toMatchObject({
-      schemaVersion: 1, calculationVersion: "comparison-v1",
-      selectedAccounts: [{ id: accounts[0].id }],
-      holdings: [{ accountId: accounts[0].id, rows: [{
-        ticker: "TEST", currency: "USD", quantity: "2", price: "100", usdValue: "200",
-        method: "shares_times_price", effectiveClassification: { whole: { health_care: "1" } }, correction,
-      }, { amount: "20", method: "cash" }] }],
-      benchmark: {
-        weights: { technology: "50" }, unknown: "50", coverage: "50",
-        components: [{ weight: "0.7", source: { ticker: "VTI", asOf: "2026-09-30" } },
-          { weight: "0.3", source: { ticker: "VXUS", asOf: "2026-09-30" } }],
-      },
+    expect(stored).toEqual({
+      id: saved.id, user_id: owner!.userId, request_id: requestId, title: "Original plan",
+      questionnaire_version: draft.version, answers: draft.answers, selected_account_ids: [accounts[0].id],
+      saved_at: expect.any(Date),
     });
-    expect(JSON.stringify(frozen)).not.toMatch(/access-owner|refresh-owner|fixture-server-secret/);
+    const active = (await db.query("select * from ontrac.goal_drafts where id=$1", [corrected.draft.id])).rows[0];
+    expect(active.revision).toBe(corrected.draft.revision);
+    expect(active.draft).toEqual(draft);
+    expect(active).not.toHaveProperty("latest_comparison");
+    const later = await (await own({ ...open, analysisDate: "2032-12-19" })).json();
+    expect(later.reference.model_id).toBe("S0");
+    expect((await (await own({ ...open, analysisDate: "2034-12-19" })).json()).portfolio).toBeNull();
     const { draft: copy } = await (await own({ action: "new-draft", ...draftKey(corrected.draft), from: saved.id })).json();
     expect(copy.id).not.toBe(corrected.draft.id);
     expect(copy.draft.answers).toEqual(original.answers);
@@ -295,23 +327,77 @@ describe.skipIf(!databaseUrl)("SnapTrade handlers with private PostgreSQL and pr
       expect(current.reference.model_id).toBe("S0");
       expect(current.comparison.totalUsd).toBe("360");
       expect(current.accounts[0].positions[0].classification.correction).toBeNull();
+      const reopened = await (await own(open)).json();
+      expect(reopened.portfolio.comparison.totalUsd).toBe("360");
+      expect(reopened.portfolio.accounts[0].positions[0].classification.correction).toBeNull();
+      expect(reopened.answers).toEqual(original.answers);
       second = await (await save(current.draft, "Shorter timeline")).json();
       const fresh = await (await own({ action: "new-draft", ...draftKey(current.draft) })).json();
       expect(fresh.draft).toMatchObject({ draft: { step: "goal", answers: { goal_type: null } }, selectedAccountIds: [] });
       expect(fresh.draft.id).not.toBe(current.draft.id);
     } finally { fixturePrice = 100; }
     const reads = provider.read.mock.calls.length;
-    const lookups = vi.mocked(fetch).mock.calls.length;
-    expect(await (await own(open)).json()).toEqual(original);
-    expect(provider.read.mock.calls.length).toBe(reads);
-    expect(vi.mocked(fetch).mock.calls.length).toBe(lookups);
-    const list = await (await own({ action: "list-analyses" })).json();
+    provider.read.mockImplementationOnce(() => { throw new Error("Offline"); });
+    expect((await own(open)).status).toBe(502);
+    provider.read.mockImplementationOnce(() => ({
+      accountInformation: { listAllUserAccounts: async () => ({ data: { results: [] } }) },
+      connections: { listBrokerageAuthorizations: async () => ({ data: [] }) },
+    }));
+    expect((await own(open)).status).toBe(409);
+    expect((await (await own(open)).json()).portfolio.comparison.totalUsd).toBe("220");
+    expect(provider.read.mock.calls.length).toBeGreaterThan(reads);
+    const list = await (await own({ action: "list-goals" })).json();
     expect(list.items.map((item: { id: string }) => item.id)).toEqual([second.id, saved.id]);
     expect((await own({ action: "disconnect" })).status).toBe(200);
-    expect(await (await own(open)).json()).toEqual(original);
-    expect((await own({ action: "delete-analysis", id: second.id })).status).toBe(200);
-    expect((await own({ action: "open-analysis", id: second.id })).status).toBe(404);
-    expect(await (await own(open)).json()).toEqual(original);
+    expect((await own(open)).status).toBe(401);
+    expect((await own({ action: "delete-goal", id: second.id })).status).toBe(200);
+    expect((await own({ ...open, id: second.id })).status).toBe(404);
+    expect((await (await own({ action: "list-goals" })).json()).items.map((item: {id: string}) => item.id)).toEqual([saved.id]);
+    expect((await own({ action: "delete-account", draftId: (await (await GET(request(undefined, a.cookie))).json()).draft.id, confirm: true })).status).toBe(200);
+  });
+
+  it("revokes before deletion, clears every owned row and invalidates all sessions without deleting another user", async () => {
+    const first = await authorize("erase");
+    const a = await authorize("erase");
+    const b = await authorize("keep");
+    const config = configuration()!;
+    const session = await findSession(config, cookieDigest(a.cookie.split("=")[1]));
+    const own = (action: Record<string, unknown>) => POST(request(action, a.cookie));
+    const { accounts } = await (await own({ action: "accounts" })).json();
+    const draftId = a.view.draft.id;
+    const compare = { action: "compare", draftId, accountIds: [accounts[0].id], analysisDate: "2026-12-19" };
+    const firstResult = await (await own({ ...compare, revision: a.view.draft.revision })).json();
+    const key = firstResult.accounts[0].positions[0].classification.key;
+    const updated = await (await own({ ...compare, revision: firstResult.draft.revision,
+      change: { key, correction: { assets: single("bonds"), sectors: {} } } })).json();
+    expect((await own({ action: "save-goal", draftId, revision: updated.draft.revision, title: "Erase", requestId: randomUUID() })).status).toBe(201);
+    const erase = { action: "delete-account", draftId, confirm: true };
+    expect((await POST(request(erase))).status).toBe(401);
+    expect((await POST(request(erase, b.cookie))).status).toBe(409);
+    expect((await own({ ...erase, confirm: false })).status).toBe(400);
+    expect((await own({ ...erase, userId: randomUUID() })).status).toBe(400);
+    const pending = await own({ action: "connect", draft, accepted: true, termsVersion });
+    const state = new URL((await pending.json()).url).searchParams.get("state")!;
+    provider.revoke.mockRejectedValueOnce(new Error("Offline"));
+    expect((await own(erase)).status).toBe(503);
+    expect((await (await own({ action: "list-goals" })).json()).items).toHaveLength(1);
+    const response = await own(erase);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("set-cookie")).toContain("Max-Age=0");
+    expect(provider.revoke).toHaveBeenLastCalledWith({ token: "refresh-erase", tokenTypeHint: "refresh_token" });
+    expect((await finish(a.cookie, { state, code: "erase" })).headers.get("location")).toBe("/?snaptrade=error");
+    expect((await POST(request({ action: "accounts" }, first.cookie))).status).toBe(401);
+    expect((await own({ action: "list-goals" })).status).toBe(401);
+    expect((await POST(request({ action: "accounts" }, b.cookie))).status).toBe(200);
+    await transaction(config, async client => {
+      await client.query("select set_config('ontrac.owner', $1, true)", [session!.userId]);
+      for (const table of ["users", "sessions", "oauth_connections", "accounts", "goal_drafts",
+        "saved_goals", "classification_overrides", "snaptrade_consents"]) {
+        const rows = await client.query("select 1 from ontrac." + table + " where " + (table === "users" ? "id" : "user_id") + "=$1", [session!.userId]);
+        expect(rows.rowCount, table).toBe(0);
+      }
+      expect((await client.query("select 1 from ontrac.oauth_attempts where session_digest=$1", [session!.digest])).rowCount).toBe(0);
+    });
   });
 
   it("coordinates refresh, stops on an ambiguous failure, and revokes on disconnect", async () => {

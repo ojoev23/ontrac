@@ -9,7 +9,7 @@
 1. Answer questions and review the goal.
 2. Connect SnapTrade, then choose accounts. **Each chosen account counts in full.**
 3. See the asset mix first, then stock sectors, then the reasons for the result.
-4. Edit answers, change accounts, save the analysis or start another.
+4. Edit answers, change accounts, save a named goal or start another. Opening a saved goal fetches the latest available values.
 
 Show totals, coverage, dates and assumptions with the comparison. Explain what changed after an edit. Use “reference allocation” and “difference.” Goals can reuse accounts, so their balances cannot be added together.
 
@@ -39,7 +39,7 @@ Amounts are context for the goal. This version compares allocations. Projections
 - **Willingness.** Preserve the balance, accept small swings, moderate swings or large swings → 0%, 20%, 50% or 70%.
 - **Capacity.** Pause if essentials are at risk. Otherwise, no reserve → 20%. Partial reserves, uncertain income with essentials covered or goal changes after a loss → 50%. Apply the lowest limit. Adequate reserves, dependable support and a manageable loss together → 70%.
 
-Save the local analysis date, effective date or withdrawal status, all three limits, every binding reason, weights and version. Freeze the date for saved results. Use the new local date when recalculating. The same answers, date and version give the same result.
+Show the local analysis date, timing, three limits, binding reasons, weights and version. Recalculate on open using today’s local date. The same answers, date and version give the same result.
 
 The bands can cause jumps. Ontrac’s rules have no independent suitability validation. Even low-stock and short-term holdings can lose value.
 
@@ -137,7 +137,7 @@ Keep all warnings, even when one status takes priority.
 - Divide category value by total USD for its share. Include valued Unknown in the total. Other has a 0% target. Put Unknown below ranked rows with no target or gap and an action to correct it.
 - Show classified USD ÷ total USD as coverage. Mark a direction uncertain if unknown assets could change it.
 - Gap = current share minus reference, in percentage points. Sort by absolute unrounded gap. Break ties by stocks, bonds, cash, Other or alphabetically for sectors. Keep the sign and round for display.
-- Store validated user corrections by owner and verified instrument. Label them, retain through refresh, reset to imported data and rematch changed identities. A correction cannot change holding values, hide leverage or rewrite a snapshot.
+- Store validated user corrections by owner and verified instrument. Label them, retain through refresh, reset to imported data and rematch changed identities. A correction cannot change holding values, hide leverage or change saved answers.
 
 ### Sectors
 
@@ -180,30 +180,34 @@ Keep all warnings, even when one status takes priority.
 - Use opaque Secure, HttpOnly, SameSite cookies. Bind expiring one-use state, PKCE and nonce to the session. Verify the ID token. Use issuer + subject for identity and scope queries by internal user ID. Email and client-supplied IDs never establish ownership.
 - Keep secrets server-side and encrypt tokens with a versioned key. Refresh in a bounded transaction with a row lock and atomic rotation. Reauthorize after ambiguous failures. Exclude secrets from logs, browser data and snapshots.
 - Disclose tab-local pre-login drafts in sessionStorage and clear on transfer or sign-out. Keep holdings and tokens server-side. Store signed-in drafts in Postgres.
-- Disconnect revokes access and removes usable tokens. Keep saved analyses until deletion. Support deleting analyses and owned account data, subject to retention obligations.
+- Before connecting, require the unchecked SnapTrade terms box and a separate **Agree and Continue** action. Record acceptance against the verified identity. Require the current version before fetching connected data.
+- Disconnect revokes access, clears linked accounts and keeps goals. After reconnecting, edit a copy to reselect missing accounts.
+- **Account settings → Delete account and all data** requires confirmation. Revoke first. On failure keep data and offer retry. On success remove all Ontrac user records and sessions and clear the local draft. Shared public classifications and external accounts stay intact.
+
+### Saved goals
+
+- After a comparison, save the name, questionnaire version, answers, internal account IDs and save time. Only the owner can save, list, open, copy or delete.
+- Open fetches current holdings and balances for the complete selection. Use current corrections and benchmark. Show fetch time and provider dates. If an account is unavailable, ask for a new selection. On fetch failure offer Retry.
+- Leave the active draft alone on open. Edit a copy starts another draft. Saving it creates a separate goal.
+- Keep prices, quantities, cash, holding details, benchmark comparisons and results in memory only. Do not log them or write them to browser storage.
 
 ### Data contracts
 
-- Use internal UUIDs and opaque external IDs. Owned rows require `user_id`, `created_at` and `updated_at`. Dates use YYYY-MM-DD. Events use UTC / timestamptz.
+- Use internal UUIDs and opaque external IDs. Scope private records by owner. Dates use YYYY-MM-DD. Events use UTC / timestamptz.
 - Use finite decimals and serialize as strings. USD and prices use numeric(24,8), quantities numeric(28,12), fractions numeric(18,10). Preserve imported precision. Fractions sum to 1 including unknowns. Display percentages on 0–100.
-- Only drafts may omit properties. Use null for optional, inactive and unavailable fields. Give reasons for missing provider data. Snapshots carry `schema_version`.
+- Only drafts may omit properties. Use null for optional, inactive and unavailable fields. Give reasons for missing provider data.
 
 | Entity | Fields and constraints |
 |---|---|
 | `users` | id, unique (oidc_issuer, oidc_subject), optional email and display_name |
 | `sessions`, `oauth_attempts` | Session digest, expiry, signed-in user_id. Attempts may start anonymously and keep state, nonce, PKCE verifier, created_at, expiry and consumed_at server-side. |
 | `oauth_connections` | id, encrypted token bundle, encryption_key_version, scopes, token_version, status, expires_at per provider, nullable revoked_at |
-| `goal_drafts` | id, questionnaire_version, revision, goal_type, answers JSON per questionnaire above, unique selected_account_ids. Check revision on save. Selection belongs to this draft or snapshot. |
-| `accounts` | id, oauth_connection_id, provider_account_id unique per user, name, currency, connection_status, fetched_at. Institution, type, provider_updated_at and provider_total nullable with reason. |
-| `holding_snapshots` | id, account_id, fetch_batch_id, provider_position_key, row_kind including cash, instrument_kind, identifiers, currency, quantity, fetched_at, valuation_status. Nullable instrument_id, price, provider_market_value, usd_value and source_as_of with missing_reason. Only verified multipliers. |
-| `valuation_detail` | holding_snapshot_id, method, currency, usd_value, price_as_of, provider_as_of, fetched_at, cash_equivalent_in_balance, valuation_status. Preserve skipped cash rows. Price may be null for supplied values. Keep unavailable dates null. FX rate, source and as-of remain unused in v1. |
+| `goal_drafts` | id, questionnaire_version, revision, goal_type, answers JSON per questionnaire above, unique selected_account_ids. Check revision on save. Track whether the current revision was compared with a boolean. |
+| `accounts` | id, oauth_connection_id, provider_account_id unique per user, name, currency, connection_status, fetched_at. Institution, type and update time may be unknown. Exclude balances. |
+| `snaptrade_consents` | Owner, terms URL, version, server acceptance time and verification time. Linked to the one-use OAuth attempt. |
 | `instrument_classifications` | Verified instrument key, source, source_url, source_as_of, retrieved_at, taxonomy ID and version, asset_fractions, equity_sector_fractions and coverage_status. Share only as licensed. |
 | `classification_overrides` | id, instrument_key, asset_fractions, optional equity_sector_fractions, taxonomy_id, revision. Reset deactivates or deletes only the override. |
 | `model_versions` | Shared id, version, status (draft, accepted, retired), questionnaire_version, templates, rule_table, source_links, assumptions, benchmark_definition_version, created_at, nullable accepted_at. Published definitions are immutable. |
-| `benchmark_snapshots` | id, definition_version, component IDs and weights, sector_weights including unknown, taxonomy_id, source_dates, retrieved_at, license_reference, coverage_status. Preserve incomplete status and retain only as permitted. |
-| `analysis_results` | selection_status, comparison_status, nullable model_id, current and target fractions, signed differences, sorted rows, known_total_usd, coverage metrics, rule trace, calculation_version. Null unavailable percentages, targets and gaps. |
-| `saved_analyses` | id, title, schema_version, analysis_date, saved_at, source_draft_id and revision, model_version_id, selected_account_snapshot, answer_snapshot, valued_holding_snapshot, effective_classifications, benchmark_snapshot, calculated_results, decision_trace, assumptions, coverage and warnings. |
-
-Save immutable values or references to immutable versions, including actual reference weights, historical rules, effective overrides, calculation version, source timestamps and missing reasons. Reopening restores that state. Editing creates a new draft and saving creates a new snapshot. Starting a new goal creates a separate analysis.
+| `saved_goals` | Owner, unique per-owner request ID, title, questionnaire version, validated answers, internal account IDs and saved_at. No update permission. |
 
 </details>

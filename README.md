@@ -1,6 +1,6 @@
 # Ontrac
 
-**M3** · Read-only SnapTrade account selection and portfolio comparison
+Read-only portfolio comparison with saved goals. [Upgrading from M5? Review migration 004 first.](docs/snaptrade-setup.md#upgrade-an-existing-m5-project)
 
 ## Run locally
 
@@ -13,13 +13,14 @@ npm ci
 npm run dev
 ```
 
-Open [localhost:3000](http://localhost:3000). With no configuration, localhost shows the labeled M2 test portfolio.
+Open [127.0.0.1:3000](http://127.0.0.1:3000). With no configuration, localhost shows the labeled M2 test portfolio.
 
 ## Try it
 
-1. Finish Review and choose **Continue to accounts → Connect SnapTrade**. Cancel once, then connect. Check that your answers survived.
+1. Finish Review and choose **Continue to accounts** and review the SnapTrade terms. Cancel once, then connect. Check that your answers survived.
 2. Compare one account, then two. Open **Account totals and holdings** to check cash, holdings, and reported totals.
-3. Try **Refresh accounts**, then **Disconnect SnapTrade**. Your answers stay in Ontrac for reconnecting.
+3. Save a named goal and reopen it in **Saved goals** to load current values.
+4. Try **Refresh accounts**, then **Disconnect SnapTrade**. Your answers stay in Ontrac for reconnecting.
 
 ## Checks
 

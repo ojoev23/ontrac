@@ -44,7 +44,7 @@ export async function GET(request: NextRequest) {
     const grant = readGrant(tokens);
     if (!grant.scopes.includes("openid")) throw new Error("Identity scope missing.");
     const identity = await verifiedIdentity(tokens.raw, attempt.nonce, config.clientId);
-    const cookie = await installAuthorization(config, session, identity, grant, attempt.draft);
+    const cookie = await installAuthorization(config, session, identity, grant, attempt.draft, attempt.acceptedAt);
     return redirect("connected", cookie);
   } catch {
     if (config && issuedRefreshToken) {

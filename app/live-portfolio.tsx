@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { termsUrl, termsVersion } from "./snaptrade-terms";
 import type { AllocationResult } from "./allocation";
 import { goals, localDate, type Draft, type QuestionStep } from "./questionnaire-model";
 import { ResultsPreview } from "./results-preview";
@@ -23,7 +24,7 @@ function referenceChange(before: AllocationResult | null, after: AllocationResul
   return after.status === "selected" ? "This version now has a reference mix." : null;
 }
 
-function SaveAnalysis({ portfolio, goal }: { portfolio: PortfolioView; goal: Draft["answers"] }) {
+function SaveGoal({ portfolio, goal }: { portfolio: PortfolioView; goal: Draft["answers"] }) {
   const [title, setTitle] = useState(goal.goal_name?.trim() || (goal.goal_type ? goals[goal.goal_type].label : ""));
   const [requestId, setRequestId] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -37,24 +38,25 @@ function SaveAnalysis({ portfolio, goal }: { portfolio: PortfolioView; goal: Dra
     setRequestId(key);
     try {
       setSaved(await snaptradeRequest<SavedSummary>({
-        action: "save-analysis", draftId: portfolio.draft.id, revision: portfolio.draft.revision, title, requestId: key,
+        action: "save-goal", draftId: portfolio.draft.id, revision: portfolio.draft.revision, title, requestId: key,
       }));
     } catch (error) {
-      setError(error instanceof Error ? error.message : "Could not save this analysis.");
+      setError(error instanceof Error ? error.message : "Could not save this goal.");
     } finally {
       setBusy(false);
     }
   }
   return <section className="preview-detail" aria-labelledby="save-heading">
-    <h2 id="save-heading">Save this analysis</h2>
-    {saved ? <p role="status">Saved “{saved.title}”. Open Saved analyses to find it again.</p> : <>
-      <label htmlFor="analysis-name">Analysis name</label>
+    <h2 id="save-heading">Save this goal</h2>
+    <p>We save your answers and account selection. Open the goal to fetch updated values.</p>
+    {saved ? <p role="status">Saved “{saved.title}”. Open Saved goals to find it again.</p> : <>
+      <label htmlFor="saved-goal-name">Saved goal name</label>
       <div className="portfolio-actions">
-        <input className="analysis-name" id="analysis-name" maxLength={100} value={title} disabled={busy}
+        <input className="saved-goal-name" id="saved-goal-name" maxLength={100} value={title} disabled={busy}
           onChange={event => { setTitle(event.target.value); setRequestId(undefined); }}
           onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); void save(); } }} />
         <button type="button" className="primary-button" disabled={busy || !title.trim()} onClick={save}>
-          {busy ? "Saving…" : "Save analysis"}
+          {busy ? "Saving…" : "Save goal"}
         </button>
       </div>
       {error && <p className="field-error" role="alert">{error}</p>}
@@ -72,6 +74,7 @@ export function LivePortfolio({ session, draft, allocation, edit, updateSession,
   previousReference: AllocationResult | null;
   onCompared: (result: AllocationResult) => void;
 }) {
+  const [accepted, setAccepted] = useState(false);
   const [accounts, setAccounts] = useState<AccountView[] | null>(null);
   const [selected, setSelected] = useState<string[]>(session.draft?.selectedAccountIds ?? []);
   const [portfolio, setPortfolio] = useState<PortfolioView | null>(null);
@@ -116,7 +119,7 @@ export function LivePortfolio({ session, draft, allocation, edit, updateSession,
 
   function connect() {
     return run("Opening SnapTrade…", async () => {
-      const { url } = await snaptradeRequest<{ url: string }>({ action: "connect", draft });
+      const { url } = await snaptradeRequest<{ url: string }>({ action: "connect", draft, accepted, termsVersion });
       window.location.assign(url);
     });
   }
@@ -165,12 +168,19 @@ export function LivePortfolio({ session, draft, allocation, edit, updateSession,
   if (session.status !== "connected") {
     return (
       <section className="preview-detail">
-        <h2>Connect SnapTrade</h2>
-        <p>Sign in to share your connected brokerage accounts with Ontrac. Ontrac requests read-only access.</p>
+        <h2>{session.status === "reauthorize" ? "Reconnect SnapTrade" : "Connect SnapTrade"}</h2>
+        <p>SnapTrade connects your brokerage accounts with read-only access. Ontrac saves your answers,
+          account details, selections, corrections, consent and encrypted access tokens. Holdings, prices and
+          balances are used for the comparison and are never saved by Ontrac.</p>
+        <p>We send public instrument identifiers to TickerInside for classifications.</p>
+        <label className="checkbox-label">
+          <input type="checkbox" checked={accepted} disabled={!!busy} onChange={event => setAccepted(event.target.checked)} />
+          <span>I agree to the <a href={termsUrl} target="_blank" rel="noreferrer">SnapTrade End User Terms and Conditions</a>.</span>
+        </label>
         {error && <p className="field-error" role="alert">{error}</p>}
         <div className="portfolio-actions">
-          <button type="button" className="primary-button" disabled={!!busy} onClick={connect}>
-            {busy || (session.status === "reauthorize" ? "Reconnect SnapTrade" : "Connect SnapTrade")}
+          <button type="button" className="primary-button" disabled={!!busy || !accepted} onClick={connect}>
+            {busy || "Agree and Continue"}
           </button>
           {session.draft && <button type="button" className="text-button" disabled={!!busy} onClick={signOut}>Sign out</button>}
         </div>
@@ -220,7 +230,7 @@ export function LivePortfolio({ session, draft, allocation, edit, updateSession,
         {notice && <p role="status">{notice}</p>}
         {previousReference && <p role="status">{referenceChange(previousReference, portfolio.reference ?? allocation)}</p>}
         <ResultsPreview allocation={portfolio.reference ?? allocation} edit={edit} portfolio={portfolio} saveClassification={compare} />
-        <SaveAnalysis key={portfolio.draft.id + ":" + portfolio.draft.revision} portfolio={portfolio} goal={draft.answers} />
+        <SaveGoal key={portfolio.draft.id + ":" + portfolio.draft.revision} portfolio={portfolio} goal={draft.answers} />
       </fieldset>}
       <div className="portfolio-actions">
         <button type="button" className="text-button" onClick={disconnect} disabled={!!busy}>Disconnect SnapTrade</button>
