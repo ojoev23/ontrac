@@ -62,48 +62,60 @@ export function SavedGoals({ close, fork, switching }: {
     });
   }
 
-  return <section className="panel saved-goals" aria-labelledby="history-title">
-    <h1 tabIndex={-1} ref={heading} id="history-title">{goal?.title ?? "Saved goals"}</h1>
-    <div className="portfolio-actions">
-      <button type="button" className="back-button" disabled={switching || busy} onClick={goal ? () => {
-        setGoal(null); setView(null); setError("");
-      } : close}>
-        {goal ? "Back to saved goals" : "Back to current goal"}
-      </button>
-      {goal && <button type="button" className="primary-button" disabled={switching || busy}
-        onClick={() => fork(goal, view ?? undefined)}>Edit a copy</button>}
+  return <section className="saved-goals" aria-labelledby="history-title">
+    <header className="page-heading">
+      <h1 tabIndex={-1} ref={heading} id="history-title">{goal?.title ?? "Saved goals"}</h1>
+      {!goal && !!page?.items.length && <p>Open a goal to compare it using the latest available account values.</p>}
+    </header>
+    <div className="panel">
+      <div className="panel-content">
+        <div className="portfolio-actions saved-goal-actions">
+          <button type="button" className="back-button" disabled={switching || busy} onClick={goal ? () => {
+            setGoal(null); setView(null); setError("");
+          } : close}>
+            {goal ? "Back to saved goals" : "Back to current goal"}
+          </button>
+          {goal && <button type="button" className="primary-button" disabled={switching || busy}
+            onClick={() => fork(goal, view ?? undefined)}>Edit a copy</button>}
+        </div>
+        {busy && <p role="status">{goal ? "Fetching current account values…" : "Loading saved goals…"}</p>}
+        {error && <p className="field-error" role="alert">{error}</p>}
+        {goal ? (
+          <>
+            {!busy && !view && <div className="portfolio-actions">
+              <button type="button" className="back-button" onClick={() => open(goal)}>Retry</button>
+              <p>Use Edit a copy to reconnect or choose different accounts.</p>
+            </div>}
+            {view && <>
+              {view.portfolio
+                ? <ResultsPreview allocation={view.reference} portfolio={view.portfolio} />
+                : <p role="status">{view.reference.status !== "selected" && view.reference.reason} Edit a copy to review your answers.</p>}
+              <details className="account-evidence">
+                <summary>Saved answers</summary>
+                <ReviewAnswers answers={view.answers} allocation={view.reference} />
+              </details>
+            </>}
+            <button type="button" className="text-button" disabled={switching || busy} onClick={() => remove(goal)}>Delete saved goal</button>
+          </>
+        ) : page?.items.length ? (
+          <>
+            <ul className="saved-list">
+              {page.items.map(item => <li key={item.id}>
+                <button type="button" className="saved-goal-row" aria-labelledby={"saved-goal-" + item.id}
+                  disabled={busy || switching} onClick={() => open(item)}>
+                  <span className="saved-goal-name-and-date">
+                    <strong id={"saved-goal-" + item.id}>{item.title}</strong>
+                    <time dateTime={item.savedAt}>Saved {new Date(item.savedAt).toLocaleString()}</time>
+                  </span>
+                  <span aria-hidden="true">→</span>
+                </button>
+              </li>)}
+            </ul>
+            {page.next && <button type="button" className="back-button" disabled={busy} onClick={loadMore}>Load more</button>}
+          </>
+        ) : page ? <p>No saved goals yet.</p>
+          : !busy && <button type="button" className="back-button" onClick={loadMore}>Retry</button>}
+      </div>
     </div>
-    {busy && <p role="status">{goal ? "Fetching current account values…" : "Loading saved goals…"}</p>}
-    {error && <p className="field-error" role="alert">{error}</p>}
-    {goal ? (
-      <>
-        {!busy && !view && <div className="portfolio-actions">
-          <button type="button" className="back-button" onClick={() => open(goal)}>Retry</button>
-          <p>Use Edit a copy to reconnect or choose different accounts.</p>
-        </div>}
-        {view && <>
-          {view.portfolio
-            ? <ResultsPreview allocation={view.reference} portfolio={view.portfolio} />
-            : <p role="status">{view.reference.status !== "selected" && view.reference.reason} Edit a copy to review your answers.</p>}
-          <details className="account-evidence">
-            <summary>Saved answers</summary>
-            <ReviewAnswers answers={view.answers} allocation={view.reference} />
-          </details>
-        </>}
-        <button type="button" className="text-button" disabled={switching || busy} onClick={() => remove(goal)}>Delete saved goal</button>
-      </>
-    ) : page ? (
-      <>
-        {page.items.length ? <p>Open a goal to compare your accounts using today’s date and the latest available values.</p>
-          : <p>No saved goals yet.</p>}
-        <ul className="saved-list">
-          {page.items.map(item => <li key={item.id}>
-            <button type="button" className="text-button" disabled={busy || switching} onClick={() => open(item)}>{item.title}</button>
-            <span>Saved {new Date(item.savedAt).toLocaleString()}</span>
-          </li>)}
-        </ul>
-        {page.next && <button type="button" className="back-button" disabled={busy} onClick={loadMore}>Load more</button>}
-      </>
-    ) : !busy && <button type="button" className="back-button" onClick={loadMore}>Retry</button>}
   </section>;
 }

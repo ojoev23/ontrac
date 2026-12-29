@@ -207,6 +207,15 @@ test("save, reopen and edit a copy, then start a blank goal", async ({ page }) =
   await page.getByRole("button", { name: "Save goal", exact: true }).click();
   await expect(page.getByText("Saved “December copy”", { exact: false })).toBeVisible();
   await page.getByRole("button", { name: "Saved goals", exact: true }).click();
+  const goalList = page.getByRole("region", { name: "Saved goals" });
+  await expect(goalList.getByRole("heading", { name: "Saved goals" })).toHaveCSS("font-family", /Instrument Serif/);
+  const goalListContent = goalList.locator(".panel-content");
+  await expect(goalListContent).toHaveCSS("padding-left", "31px");
+  const desktop = page.viewportSize()!;
+  await page.setViewportSize({ width: 360, height: 760 });
+  await expect(goalListContent).toHaveCSS("padding-left", "15px");
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+  await page.setViewportSize(desktop);
   await page.getByRole("button", { name: "December copy", exact: true }).click();
   await expect(page.getByRole("heading", { name: "December copy" })).toBeVisible();
   await expect(page.getByRole("region", { name: "December copy" }).getByRole("alert")).toHaveText("Provider temporarily offline");
